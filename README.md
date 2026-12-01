@@ -1,5 +1,7 @@
 # SessionPilot for REAPER
 
+Published by [Starchild Innovations](https://starchildinnovations.com).
+
 AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is **your session never gets stuck** — it monitors your session health in real time, greets new sessions with a quick brief, guides you through recording workflows in natural language, and remembers your preferences across sessions.
 
 ## Features
