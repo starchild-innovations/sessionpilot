@@ -1,6 +1,6 @@
 {
   "name": "sessionpilot-reaper",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "AI Recording Engineer Assistant for REAPER DAW",
   "main": "server/index.js",
   "scripts": {
