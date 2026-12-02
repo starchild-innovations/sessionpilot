@@ -145,7 +145,7 @@ npm test
 | `USE_REAL_BRIDGE` | `0` | Set to `1` to use the JSON queue bridge with a real REAPER instance |
 | `REAPER_BRIDGE_DIR` | `./reaper_bridge` | Path to the bridge directory (commands/results/state.json) |
 | `ANTHROPIC_API_KEY` | (none) | Optional for Default mode (enables Claude LLM fallback and AI session advisor). **Required for AI Engineer mode** — see [Assistant Modes](#assistant-modes). |
-| `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default), `heuristic-only` (no LLM, in either mode, even with a key set), or `off` |
+| `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default), `heuristic-only` (no LLM in Default mode), or `off`. AI Engineer mode always uses Claude when a key is set; switch back to Default mode to keep requests local. |
 | `PORT` | `3000` | Server port |
 | `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; `0.0.0.0` lets other machines on your network in, and SessionPilot has no login. |
 
