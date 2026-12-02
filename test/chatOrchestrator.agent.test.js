@@ -350,3 +350,29 @@ test('a named track wins over sound-alike numbers; amounts after "to" stay amoun
   assert.strictEqual(ai.classifyIntent('arm the track for recording').intent, 'arm_track');
 });
 
+test('a number and a different name ask which; ranges and lists are several tracks', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-conf');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-conf' });
+  for (const m of ['mute track 3 but not the bass', 'turn up track 1 to match the lead vocal', 'solo track 4 with the drums']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, `${m}: nothing proposed`);
+    assert.match(r.message, /but you also said .* Which one should I change\?/, m);
+  }
+  // the number and the name agree: act
+  const agree = await say(`mute track 3, the ${tracks[2].name.split(' ')[0].toLowerCase()}`);
+  assert.strictEqual(agree.proposedActions.find((a) => a.type === 'muteTrack').args.trackIndex, 2);
+  for (const m of ['mute tracks 3 to 5', 'mute tracks 3 through 5', 'mute track 3, 4']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, m);
+    assert.match(r.message, /one track at a time/, m);
+  }
+  const pan = await say('pan track 2 to 30% left');
+  const p = pan.proposedActions.find((a) => a.type === 'setTrackPan');
+  assert.strictEqual(p.args.trackIndex, 1);
+  assert.strictEqual(p.args.pan, -0.3);
+  assert.match((await say('mute track twenty one')).message, /There is no track 21/);
+});
+

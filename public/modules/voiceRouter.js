@@ -151,6 +151,8 @@ window.SessionPilot.VoiceRouter = (() => {
     let s = String(text || '');
     const bare = s.match(BARE_TRACK_COMMAND_RE);
     if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
+    s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
+      (all, word, unit) => `${word} ${20 + TRACK_NUMBER_WORDS[unit.toLowerCase()]}`);
     s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
     s = s.replace(SECOND_NUMBER_WORD_RE, (all, pre, num) => pre + TRACK_NUMBER_WORDS[num.toLowerCase()]);
     return s;
@@ -167,72 +169,85 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   function isMultiTrack(text) {
-    return /\btracks? \d+ (?:and|or) (?:track )?\d+\b/.test(normalizeText(spokenTrackNumbers(text)));
+    const mapped = spokenTrackNumbers(text);
+    return /\b(?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru) \d+)\b/.test(normalizeText(mapped)) || /\btracks?\s+\d+\s*,\s*(?:track\s+)?\d+/i.test(mapped);
   }
 
-  function resolveTrackReference(targetPhrase) {
-    const selectedTrack = getSelectedTrack();
-    const normalizedTarget = normalizeText(targetPhrase);
-    if (isMultiTrack(targetPhrase)) return null; // one track at a time
-    const byNumber = trackByNumber(targetPhrase);
-    // Only a number ("track 3") with no name: the track at that number.
-    const nameWords = normalizeText(spokenTrackNumbers(targetPhrase)).replace(/\b(tracks?|\d+|the|please|now)\b/g, ' ').trim();
-    if (byNumber !== undefined && !nameWords) return byNumber;
+  // Why the last lookup found no single track, in words for the reply.
+  let lastProblem = null;
+  const ONE_AT_A_TIME = 'I change one track at a time. Which track first?';
 
-    if (!normalizedTarget) return selectedTrack || null;
-
-    if (/^(selected|current|this|that|it)( track)?$/.test(normalizedTarget)) {
-      return selectedTrack || null;
-    }
-
-    const scored = getTracks()
-      .map((track) => ({ track, score: scoreTrackMatch(track, normalizedTarget) }))
-      .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score);
-
-    if (scored.length === 0) {
-      return byNumber !== undefined ? byNumber : null;
-    }
-
-    if (scored.length > 1 && scored[0].score === scored[1].score) {
-      const selectedMatch = selectedTrack && scored.find((entry) => entry.score === scored[0].score && entry.track.id === selectedTrack.id);
-      if (selectedMatch) return selectedMatch.track;
-      return null; // "the guitar" with Guitar L and Guitar R: ask instead of guessing
-    }
-
-    return scored[0].track;
-  }
-
-  // "pan the bass left" / "bass volume up": the named track, else the selected one.
-  let lastTie = null; // names that tied in the last namedTrackOrSelected call
-  function namedTrackOrSelected(text) {
-    lastTie = null;
-    if (isMultiTrack(text)) return null;
-    const byNumber = trackByNumber(text);
-    const phrase = normalizeText(spokenTrackNumbers(text))
-      .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|tracks?)\b/g, ' ')
-      .replace(/[0-9%]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!phrase) return byNumber !== undefined ? byNumber : getSelectedTrack();
-    if (/^(this|that|current|selected|it)$/.test(phrase)) return getSelectedTrack();
-    const singular = phrase.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
-    const scored = getTracks()
-      .map((track) => ({ track, score: scoreTrackMatch(track, singular) }))
-      .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score);
-    if (scored.length === 0) {
-      if (byNumber !== undefined) return byNumber;
-      return unknownTrackName(text) ? null : getSelectedTrack(); // no track named
+  // Pick between a spoken number and the names scored for the same request.
+  function pickTrack(scored, byNumber, numberSaid) {
+    if (byNumber) {
+      // "turn up track 6 to match the lead vocal": a different name too, so ask.
+      if (!scored.length || scored.some((e) => e.track.id === byNumber.id)) return byNumber;
+      lastProblem = `Track ${numberSaid} is "${byNumber.name}", but you also said "${scored[0].track.name}". Which one should I change?`;
+      return null;
     }
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const sel = getSelectedTrack();
       const tiedSelected = sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
       if (tiedSelected) return tiedSelected.track;
-      lastTie = scored.filter((e) => e.score === scored[0].score).map((e) => e.track.name);
-      return null; // several tracks fit: ask
+      const names = scored.filter((e) => e.score === scored[0].score).map((e) => e.track.name);
+      lastProblem = `Which track do you mean: ${names.map((n) => `"${n}"`).join(' or ')}?`;
+      return null;
     }
-    return scored[0].track;
+    return scored.length ? scored[0].track : undefined;
+  }
+
+  function numberSaid(text) {
+    const m = normalizeText(spokenTrackNumbers(text)).match(/\btracks? (\d+)\b/);
+    return m ? m[1] : null;
+  }
+
+  function resolveTrackReference(targetPhrase) {
+    lastProblem = null;
+    const selectedTrack = getSelectedTrack();
+    const normalizedTarget = normalizeText(spokenTrackNumbers(targetPhrase));
+    if (isMultiTrack(targetPhrase)) { lastProblem = ONE_AT_A_TIME; return null; }
+    const byNumber = trackByNumber(targetPhrase);
+    if (byNumber === null) { lastProblem = `There is no track ${numberSaid(targetPhrase)}.`; return null; }
+
+    if (!normalizedTarget) return selectedTrack || null;
+    if (/^(selected|current|this|that|it)( track)?$/.test(normalizedTarget)) {
+      return selectedTrack || null;
+    }
+
+    // Score names on the words other than "track N".
+    const nameWords = normalizedTarget.replace(/\btracks? \d+\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const scored = nameWords
+      ? getTracks()
+        .map((track) => ({ track, score: scoreTrackMatch(track, nameWords) }))
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score)
+      : [];
+    const picked = pickTrack(scored, byNumber, numberSaid(targetPhrase));
+    return picked === undefined ? null : picked;
+  }
+
+  // "pan the bass left" / "bass volume up": the named track, else the selected one.
+  function namedTrackOrSelected(text) {
+    lastProblem = null;
+    if (isMultiTrack(text)) { lastProblem = ONE_AT_A_TIME; return null; }
+    const byNumber = trackByNumber(text);
+    if (byNumber === null) { lastProblem = `There is no track ${numberSaid(text)}.`; return null; }
+    const phrase = normalizeText(spokenTrackNumbers(text))
+      .replace(/\btracks? \d+\b/g, ' ')
+      .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|tracks?)\b/g, ' ')
+      .replace(/[0-9%]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!phrase) return byNumber || getSelectedTrack();
+    if (/^(this|that|current|selected|it)$/.test(phrase)) return byNumber || getSelectedTrack();
+    const singular = phrase.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
+    const scored = getTracks()
+      .map((track) => ({ track, score: scoreTrackMatch(track, singular) }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+    const picked = pickTrack(scored, byNumber, numberSaid(text));
+    if (picked !== undefined) return picked;
+    return unknownTrackName(text) ? null : getSelectedTrack(); // no track named
   }
 
   // "turn the click up" with no Click track: the word named, or null.
@@ -247,9 +262,7 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   function noTrackReply(text) {
-    const m = normalizeText(spokenTrackNumbers(text)).match(/\btracks? (\d+)\b/);
-    if (m && trackByNumber(text) === null) return `There is no track ${m[1]}.`;
-    if (lastTie && lastTie.length) return `Which track do you mean: ${lastTie.map((n) => `"${n}"`).join(' or ')}?`;
+    if (lastProblem) return lastProblem;
     const word = unknownTrackName(text);
     return word
       ? `I don't see a track called "${word}". Say a track's name, or select one and say "this track".`
@@ -347,16 +360,16 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   async function routeTrackControl(text, actionConfig) {
+    const mapped = normalizeText(spokenTrackNumbers(text));
     const target = actionConfig.targetExtractor
-      ? actionConfig.targetExtractor(text)
-      : text.replace(actionConfig.pattern, '').trim();
+      ? actionConfig.targetExtractor(mapped)
+      : mapped.replace(actionConfig.pattern, '').trim();
     const resolvedTrack = resolveTrackReference(target);
 
     if (!resolvedTrack) {
-      const num = normalizeText(spokenTrackNumbers(target)).match(/\btracks? (\d+)\b/);
       return {
         kind: 'handled',
-        reply: num ? `There is no track ${num[1]}.` : 'Tell me which track you want, or select a track first.'
+        reply: lastProblem || 'Tell me which track you want, or select a track first.'
       };
     }
 
@@ -404,13 +417,12 @@ window.SessionPilot.VoiceRouter = (() => {
     const text = normalizeText(transcript);
 
     if (/^(select|focus|highlight)\b/.test(text)) {
-      const target = text.replace(/^(select|focus|highlight)\b/, '').trim();
+      const target = normalizeText(spokenTrackNumbers(text)).replace(/^(select|focus|highlight)\b/, '').trim();
       const resolvedTrack = resolveTrackReference(target);
       if (!resolvedTrack) {
-        const num = normalizeText(spokenTrackNumbers(target)).match(/\btracks? (\d+)\b/);
         return {
           kind: 'handled',
-          reply: num ? `There is no track ${num[1]}.` : 'I could not tell which track you meant.'
+          reply: lastProblem || 'I could not tell which track you meant.'
         };
       }
 

@@ -85,3 +85,21 @@ test('spoken: a named track wins over sound-alike numbers', async () => {
   assert.strictEqual(await id('mute track two'), 't2');
 });
 
+test('spoken: number vs name, several tracks, sound-alikes for mute/solo/arm', async () => {
+  const conflict = await VR.route('mute track 3 but not the bass');
+  assert.strictEqual(conflict.kind, 'handled');
+  assert.match(conflict.reply, /Track 3 is "Drums", but you also said "Bass"/);
+  for (const said of ['mute tracks 3 and 4', 'mute tracks three and four', 'solo tracks one and two', 'mute tracks 3 to 5']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /one track at a time/, said);
+  }
+  for (const [said, id] of [['mute track to', 't2'], ['solo track for', 't4'], ['mute track won', 't1']]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions[0].args.trackId, id, said);
+  }
+  assert.match((await VR.route('mute track twenty one')).reply, /There is no track 21/);
+  assert.match((await VR.route('select tracks 1 and 2')).reply, /one track at a time/);
+});
+

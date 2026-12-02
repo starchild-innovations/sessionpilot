@@ -325,6 +325,8 @@ function spokenTrackNumbers(text) {
   let s = String(text || '');
   const bare = s.match(BARE_TRACK_COMMAND_RE);
   if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
+  s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
+    (all, word, unit) => `${word} ${20 + TRACK_NUMBER_WORDS[unit.toLowerCase()]}`);
   s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
   s = s.replace(SECOND_NUMBER_WORD_RE, (all, pre, num) => pre + TRACK_NUMBER_WORDS[num.toLowerCase()]);
   return s;
@@ -345,9 +347,18 @@ async function targetTrack(bridge, message) {
   if (/ (this|that|current|selected) track /.test(text)) return bridge.getSelectedTrack();
   const list = await bridge.listTracks();
   if (list && list.ok && Array.isArray(list.data)) {
-    // "mute tracks 3 and 4": one track at a time.
-    if (/ tracks? \d+ (?:and|or) (?:track )?\d+ /.test(text)) return { ok: true, data: null, multi: true };
-    // A track's name wins over a number.
+    // "mute tracks 3 and 4", "tracks 3 to 5", "track 3, 4": one track at a time.
+    if (/ (?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru) \d+) /.test(text) || /\btracks?\s+\d+\s*,\s*(?:track\s+)?\d+/i.test(spokenTrackNumbers(message))) {
+      return { ok: true, data: null, multi: true };
+    }
+    // "track 3": REAPER's track number (undefined: no number; null: no such track),
+    // unless a track is literally named "Track 3".
+    const num = text.match(/ tracks? (\d+) /);
+    let byNumber;
+    if (num && !list.data.some((tr) => String(tr.name || '').toLowerCase().trim() === `track ${num[1]}`)) {
+      byNumber = list.data.find((tr) => tr.index === parseInt(num[1], 10) - 1) || null;
+    }
+    if (byNumber === null) return { ok: true, data: null, noNumber: parseInt(num[1], 10), trackCount: list.data.length };
     const scored = [];
     for (const track of list.data) {
       const full = String(track.name || '').toLowerCase().trim();
@@ -358,6 +369,12 @@ async function targetTrack(bridge, message) {
       if (score > 0) scored.push({ track, score });
     }
     scored.sort((x, y) => y.score - x.score);
+    if (byNumber) {
+      // "turn up track 6 to match the lead vocal": the number and a different
+      // name disagree, so ask instead of guessing.
+      if (!scored.length || scored.some((s) => s.track === byNumber)) return { ok: true, data: byNumber };
+      return { ok: true, data: null, conflict: { number: parseInt(num[1], 10), numbered: byNumber.name, named: scored[0].track.name } };
+    }
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const tied = scored.filter((s) => s.score === scored[0].score).map((s) => s.track);
       const selectedTied = tied.find((tr) => tr.isSelected);
@@ -365,14 +382,6 @@ async function targetTrack(bridge, message) {
       return { ok: true, data: null, ambiguous: tied.map((tr) => tr.name) };
     }
     if (scored.length) return { ok: true, data: scored[0].track };
-    // "mute track 3": REAPER's track number.
-    const num = text.match(/ tracks? (\d+) /);
-    if (num) {
-      const n = parseInt(num[1], 10);
-      const byNumber = list.data.find((tr) => tr.index === n - 1);
-      if (byNumber) return { ok: true, data: byNumber };
-      return { ok: true, data: null, noNumber: n, trackCount: list.data.length };
-    }
     const unknown = unknownTrackName(message);
     if (unknown) return { ok: true, data: null, unknown };
   }
@@ -381,6 +390,10 @@ async function targetTrack(bridge, message) {
 
 function whichTrackReply(selected) {
   if (selected.multi) return 'I change one track at a time. Which track first?';
+  if (selected.conflict) {
+    const c = selected.conflict;
+    return `Track ${c.number} is "${c.numbered}", but you also said "${c.named}". Which one should I change?`;
+  }
   if (selected.noNumber) {
     return `There is no track ${selected.noNumber}: this session has ${selected.trackCount} track${selected.trackCount === 1 ? '' : 's'}.`;
   }
@@ -833,7 +846,7 @@ async function handleDirectAction(bridge, matched, message) {
   switch (matched.intent) {
     case 'arm_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
@@ -892,7 +905,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'select_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse('Which track should I select? Say its name or number.', [], 'advice', baseContext);
       }
@@ -912,7 +925,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'mute_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
@@ -933,7 +946,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'solo_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
@@ -1149,7 +1162,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_volume': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
@@ -1187,7 +1200,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_pan': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }
@@ -1240,7 +1253,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'track_status': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse('Which track? Name it or select it first.', [], 'advice', baseContext);
       }
