@@ -66,7 +66,7 @@ SessionPilot runs in one of two modes, switchable at any time from the **Mode: D
 
 ### Default mode (default)
 
-Deterministic, regex-first command routing with a narrow LLM fallback for ambiguous phrasing. No round-trip to an LLM for most commands, so it's fast, free, and private. Best when you want quick, predictable, hands-on control of the session.
+Deterministic, regex-first command routing with a narrow LLM fallback for ambiguous phrasing. Most commands never reach an LLM, so they are fast and free. With `ANTHROPIC_API_KEY` set, ambiguous messages and session-advisor requests go to Claude (see [Data and AI services](#data-and-ai-services)); with no key, nothing leaves your computer except voice audio, if you use voice control. Best when you want quick, predictable, hands-on control of the session.
 
 ### AI Engineer mode
 
