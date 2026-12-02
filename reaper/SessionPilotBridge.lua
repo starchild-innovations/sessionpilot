@@ -3,9 +3,10 @@
 -- and executes them against the REAPER API.
 --
 -- SETUP:
--- 1. Install this script in REAPER (Actions > Show action list > Load ReaScript)
--- 2. Set the bridge paths below to match your SessionPilot installation
--- 3. Run the script — it will keep running in the background
+-- 1. Load this script in place, from the reaper/ folder of your SessionPilot copy
+--    (Actions > Show action list > New action > Load ReaScript). Do not copy it:
+--    it uses the reaper_bridge/ folder beside its own folder, as the server does.
+-- 2. Run the script. It keeps running in the background.
 
 -- Configuration
 local _, SCRIPT_PATH = reaper.get_action_context()

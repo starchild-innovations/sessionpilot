@@ -82,9 +82,12 @@ Needs Node.js 22 or later. SessionPilot starts with a simulated REAPER session, 
 
 ```
 npm install
+cp .env.example .env    # Windows: copy .env.example .env
 npm start
 # Open http://localhost:3000
 ```
+
+To use AI Engineer mode, put your key after `ANTHROPIC_API_KEY=` in `.env` and restart. Leave it empty to use the built-in rules only.
 
 Run the test suite (no extra dependencies — uses Node's built-in test runner):
 
@@ -147,17 +150,15 @@ npm test
 
 The app defaults to `MockReaperBridge` for easy first-run. To connect to a real REAPER instance:
 
-### JSON Queue Bridge
+### Option 1: JSON queue bridge
 
-1. Copy `reaper/SessionPilotBridge.lua` into your REAPER Scripts folder
-2. Load and run the script in REAPER (Actions > Load ReaScript)
-3. Start the server with the real bridge:
+1. In REAPER, open **Actions > Show action list > New action > Load ReaScript**, and pick `reaper/SessionPilotBridge.lua` **from this folder**. Do not copy it elsewhere: it finds the `reaper_bridge` folder next to it, which is where the server looks by default.
+2. Run the script. It keeps running in the background.
+3. In `.env`, set `USE_REAL_BRIDGE=1`, then start the server with `npm start`.
 
-```bash
-USE_REAL_BRIDGE=1 npm start
-```
+If you do copy the script elsewhere, it uses a `reaper_bridge` folder one level above the folder it is in. Set `REAPER_BRIDGE_DIR` in `.env` to that folder so the server uses it too.
 
-### Option 2: Custom Bridge
+### Option 2: Custom bridge
 
 Extend `ReaperBridge` base class and implement all methods. The bridge contract ensures the rest of the app works unchanged.
 
@@ -406,7 +407,7 @@ You can chain multiple commands with "then":
 
 ## Data and AI services
 
-- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with your session details: project name, track names, tempo and sections, plus a short summary of your saved preferences. Without a key, SessionPilot uses built-in rules and sends nothing.
+- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with a description of your session: project name, tempo, track names with their plugins and take counts, sections and health warnings, plus a short summary of your saved preferences (such as genre and notes). In AI Engineer mode the agent can also fetch plugin settings and take lists while it plans. Without a key, SessionPilot uses built-in rules and sends nothing to Anthropic.
 - Voice control uses your web browser's speech recognition, which may send audio to Google or Microsoft, depending on the browser.
 - Your profile and preferences are saved on your computer, in `user_profile.json`.
 
