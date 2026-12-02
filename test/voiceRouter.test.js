@@ -103,3 +103,13 @@ test('spoken: number vs name, several tracks, sound-alikes for mute/solo/arm', a
   assert.match((await VR.route('select tracks 1 and 2')).reply, /one track at a time/);
 });
 
+test('spoken ranges, "mute all" and "mute 3"', async () => {
+  for (const said of ['solo tracks 1-3', 'mute tracks 3 4', 'mute all', 'unmute everything']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /one track at a time/, said);
+  }
+  const m = await VR.route('mute 3');
+  assert.strictEqual(m.pending.actions[0].args.trackId, 't3');
+});
+

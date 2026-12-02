@@ -151,6 +151,8 @@ window.SessionPilot.VoiceRouter = (() => {
     let s = String(text || '');
     const bare = s.match(BARE_TRACK_COMMAND_RE);
     if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
+    // "mute 3", "solo 2": a bare number after a track command is a track number.
+    s = s.replace(/^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\s+)(\d+)(\s*[.!?]*\s*)$/i, '$1track $2$3');
     s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
       (all, word, unit) => `${word} ${20 + TRACK_NUMBER_WORDS[unit.toLowerCase()]}`);
     s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
@@ -170,7 +172,10 @@ window.SessionPilot.VoiceRouter = (() => {
 
   function isMultiTrack(text) {
     const mapped = spokenTrackNumbers(text);
-    return /\b(?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru) \d+)\b/.test(normalizeText(mapped)) || /\btracks?\s+\d+\s*,\s*(?:track\s+)?\d+/i.test(mapped);
+    // speech drops "&" and "+", leaving "tracks 3 4"
+    return /\b(?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru)? ?\d+)\b/.test(normalizeText(mapped))
+      || /\btracks?\s+\d+\s*(?:,|&|\+|-|–)\s*(?:track\s+)?\d+(?![\d.])(?!\s*(?:db|decibels?|%|percent))/i.test(mapped)
+      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track|everything)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm)\s+all\s*[.!?]*\s*$/i.test(String(text || ''));
   }
 
   // Why the last lookup found no single track, in words for the reply.
@@ -360,6 +365,8 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   async function routeTrackControl(text, actionConfig) {
+    // "mute all", "solo tracks 1-3": checked on the whole command, verb included
+    if (isMultiTrack(text)) return { kind: 'handled', reply: ONE_AT_A_TIME };
     const mapped = normalizeText(spokenTrackNumbers(text));
     const target = actionConfig.targetExtractor
       ? actionConfig.targetExtractor(mapped)

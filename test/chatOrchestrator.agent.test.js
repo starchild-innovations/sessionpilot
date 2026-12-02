@@ -376,3 +376,38 @@ test('a number and a different name ask which; ranges and lists are several trac
   assert.match((await say('mute track twenty one')).message, /There is no track 21/);
 });
 
+test('rename acts on the track named before "to"', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-ren');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const bass = tracks.find((t) => /bass/i.test(t.name));
+  const ren = async (m) => (await orchestrator.processMessage(bridge, m, { sessionId: 's-ren' }));
+  const a = (await ren('rename track 2 to bass')).proposedActions.find((x) => x.type === 'renameTrack');
+  assert.deepStrictEqual([a.args.trackIndex, a.args.name], [1, 'bass']);
+  const b = (await ren('rename the bass to sub')).proposedActions.find((x) => x.type === 'renameTrack');
+  assert.deepStrictEqual([b.args.trackIndex, b.args.name], [bass.index, 'sub']);
+  const sel = tracks.find((t) => t.isSelected);
+  const c = (await ren('rename this track to Lead')).proposedActions.find((x) => x.type === 'renameTrack');
+  assert.strictEqual(c.args.trackIndex, sel.index);
+  assert.match((await ren('rename the kazoo to flute')).message, /don't see a track called "kazoo"/);
+});
+
+test('ranges with - & +, "mute all", "mute 3", bare negative volume', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-rng');
+  const bridge = new MockBridge();
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-rng' });
+  for (const m of ['solo tracks 1-3', 'mute track 3 & 4', 'mute tracks 3 + 4', 'mute all', 'unmute everything']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, m);
+    assert.match(r.message, /one track at a time/, m);
+  }
+  assert.strictEqual((await say('mute 3')).proposedActions.find((a) => a.type === 'muteTrack').args.trackIndex, 2);
+  assert.ok(Math.abs(ai.extractArgs('set track 4 volume to -6', 'set_volume').volume - 0.501) < 0.01);
+  const boost = ai.extractArgs('turn track 2 up +3 dB', 'set_volume');
+  assert.deepStrictEqual(boost, { volumeDeltaDb: 3 });
+  assert.strictEqual((await say('turn track 2 down -12 dB')).proposedActions.find((a) => a.type === 'setTrackVolume').args.trackIndex, 1);
+});
+

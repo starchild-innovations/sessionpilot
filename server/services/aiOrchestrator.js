@@ -227,7 +227,7 @@ const INTENT_PATTERNS = [
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
   { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i], intent: 'mute_track', actionType: 'safe_action' },
   { patterns: [/\bsolo\b/i, /\bunsolo\b/i, /\bun-?solo\b/i], intent: 'solo_track', actionType: 'safe_action' },
-  { patterns: [/rename.*track/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
+  { patterns: [/rename.*track/i, /^\s*(?:please\s+)?rename\s+\S+.*\bto\b\s+\S/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
   { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i], intent: 'create_track', actionType: 'safe_action' },
   { patterns: [/duplicate/i, /\bcopy\s+(this|that|the)?\s*track/i], intent: 'duplicate_track', actionType: 'safe_action' },
   { patterns: [/marker/i, /drop\s*(a\s*)?marker/i], intent: 'insert_marker', actionType: 'safe_action' },
@@ -325,6 +325,8 @@ function spokenTrackNumbers(text) {
   let s = String(text || '');
   const bare = s.match(BARE_TRACK_COMMAND_RE);
   if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
+  // "mute 3", "solo 2": a bare number after a track command is a track number.
+  s = s.replace(/^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\s+)(\d+)(\s*[.!?]*\s*)$/i, '$1track $2$3');
   s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
     (all, word, unit) => `${word} ${20 + TRACK_NUMBER_WORDS[unit.toLowerCase()]}`);
   s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
@@ -348,7 +350,10 @@ async function targetTrack(bridge, message) {
   const list = await bridge.listTracks();
   if (list && list.ok && Array.isArray(list.data)) {
     // "mute tracks 3 and 4", "tracks 3 to 5", "track 3, 4": one track at a time.
-    if (/ (?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru) \d+) /.test(text) || /\btracks?\s+\d+\s*,\s*(?:track\s+)?\d+/i.test(spokenTrackNumbers(message))) {
+    // "tracks 1-3", "track 3 & 4", "mute all": also one at a time.
+    if (/ (?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru) \d+) /.test(text)
+      || /\btracks?\s+\d+\s*(?:,|&|\+|-|–)\s*(?:track\s+)?\d+(?![\d.])(?!\s*(?:db|decibels?|%|percent))/i.test(spokenTrackNumbers(message))
+      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track|everything)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm)\s+all\s*[.!?]*\s*$/i.test(String(message || ''))) {
       return { ok: true, data: null, multi: true };
     }
     // "track 3": REAPER's track number (undefined: no number; null: no such track),
@@ -476,9 +481,10 @@ function extractArgs(message, intent) {
 
     case 'rename_track': {
       // Extract the new name from patterns like 'rename track to "X"' or 'call it X'
-      const quotedMatch = message.match(/(?:rename.*?to|call\s*(?:it|the\s*track))\s*["'](.+?)["']/i);
+      // "to" as a word: "rename the tom track to toms" is not "rename the to..."
+      const quotedMatch = message.match(/(?:rename\b.*?\bto\b|call\s*(?:it|the\s*track))\s*["'](.+?)["']/i);
       if (quotedMatch) return { name: quotedMatch[1] };
-      const unquotedMatch = message.match(/(?:rename.*?to|call\s*(?:it|the\s*track))\s+(.+)/i);
+      const unquotedMatch = message.match(/(?:rename\b.*?\bto\b|call\s*(?:it|the\s*track))\s+(.+)/i);
       if (unquotedMatch) return { name: unquotedMatch[1].trim() };
       return {};
     }
@@ -570,6 +576,8 @@ function extractArgs(message, intent) {
       }
       const pctMatch = message.match(/(\d+(?:\.\d+)?)\s*(?:%|percent\b)/i);
       if (pctMatch) return { volume: clampVol(parseFloat(pctMatch[1]) / 100) };
+      const negMatch = message.match(/(?:\bto|\bat|volume|level|fader)\s*(-\s?\d+(?:\.\d+)?)(?!\s*(?:%|percent))/i);
+      if (negMatch) return { volume: clampVol(Math.pow(10, parseFloat(negMatch[1].replace(/\s/g, '')) / 20)) }; // "-6": dB
       const numMatch = message.match(/volume\s*(?:to\s*)?(\d+(?:\.\d+)?)/i);
       if (numMatch) {
         const n = parseFloat(numMatch[1]);
@@ -966,7 +974,16 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'rename_track': {
-      const selected = await bridge.getSelectedTrack();
+      // The track is the part between "rename" and "to" ("rename track 2 to
+      // bass", "rename the bass to sub"); never the new name.
+      const what = (String(message).match(/^\s*(?:please\s+)?rename\s+(.*?)\s+to\s+\S/i) || [])[1] || '';
+      const plain = what.trim().replace(/^(?:the|my)\s+/i, '');
+      const selected = !plain || /^(?:(?:this|that|current|selected)\s+)?track$|^(?:it|this|that)$/i.test(plain)
+        ? await bridge.getSelectedTrack()
+        : await targetTrack(bridge, `rename the ${plain}`);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) {
+        return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      }
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to rename first.", [], 'advice', baseContext);
       }
