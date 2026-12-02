@@ -312,7 +312,13 @@ module.exports = {
     const isFastPath = Boolean(matchedIntent && FAST_PATH_INTENTS.has(matchedIntent.intent));
     if (profile.assistantMode === 'ai' && !isFastPath) {
       const agentFn = options.__agentOverride || runAgent;
-      const agentResult = await agentFn({ bridge, message, history: [] });
+      // Any agent failure (no credits, bad key, outage) falls back to Default mode.
+      let agentResult = null;
+      try {
+        agentResult = await agentFn({ bridge, message, history: [] });
+      } catch (err) {
+        console.warn(`[agent] AI Engineer mode failed, using Default mode: ${err && err.message}`);
+      }
       if (agentResult) {
         const proposedActions = await expandWorkflowActions(bridge, agentResult.proposedActions);
         response = createAssistantResponse({

@@ -1,4 +1,5 @@
 const { PLAN_KINDS, validatePlan } = require('./plannerSchema');
+const { CLAUDE_MODEL } = require('./claudeModel');
 const userProfileService = require('./userProfile');
 
 // LLM integration (optional — requires ANTHROPIC_API_KEY env var and @anthropic-ai/sdk)
@@ -300,12 +301,13 @@ async function planWithLLM(message, context) {
   try {
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
-      model: 'claude-sonnet-5',
-      max_tokens: 2000, // room for the model's thinking as well as the reply
+      model: CLAUDE_MODEL,
+      max_tokens: 8000, // room for the model's thinking as well as the reply
       system: LLM_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: `${contextLine}\n\nUser: ${message}` }]
     });
 
+    logUnusualStop(response);
     const text = responseText(response);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return null;
@@ -322,6 +324,14 @@ async function planWithLLM(message, context) {
  * The reply's text. Current Claude models may start with a thinking block,
  * so content[0] is not always the answer: join every text block instead.
  */
+// A cut-off or declined reply falls back to built-in rules; say why in the log.
+function logUnusualStop(response) {
+  const stop = response && response.stop_reason;
+  if (stop === 'max_tokens' || stop === 'refusal') {
+    console.warn(`[llm] Claude stopped with ${stop}; using built-in rules for this message`);
+  }
+}
+
 function responseText(response) {
   return (response && Array.isArray(response.content) ? response.content : [])
     .filter((block) => block && block.type === 'text')
@@ -404,12 +414,13 @@ async function planAdvisor({ message, context }) {
   try {
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
-      model: 'claude-sonnet-5',
-      max_tokens: 2000, // room for the model's thinking as well as the reply
+      model: CLAUDE_MODEL,
+      max_tokens: 8000, // room for the model's thinking as well as the reply
       system: ADVISOR_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: `${contextLine}\n\nUser: ${message}` }]
     });
 
+    logUnusualStop(response);
     const text = responseText(response);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return null;

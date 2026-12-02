@@ -75,3 +75,14 @@ test('AI mode expands a __workflow__ proposed action into a real workflow previe
   assert.ok(res.proposedActions.length > 0);
   assert.notStrictEqual(res.proposedActions[0].type, '__workflow__');
 });
+
+test('AI mode falls back to Default mode when the agent throws (no credits, bad key)', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-err');
+  const bridge = new MockBridge();
+  const failingAgent = async () => { throw new Error('400 credit balance too low'); };
+  const res = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook',
+    { sessionId: 's-err', __agentOverride: failingAgent });
+  assert.ok(res, 'a response comes back');
+  assert.notStrictEqual(res.context && res.context.route, 'agent');
+});

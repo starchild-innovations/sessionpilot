@@ -16,7 +16,7 @@ const { buildAgentContext } = require('./agentContext');
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch (_e) { /* optional dependency */ }
 
-const MODEL = 'claude-sonnet-5';
+const { CLAUDE_MODEL: MODEL } = require('./claudeModel');
 const MAX_TURNS = 6;
 
 const AGENT_SYSTEM_PROMPT = `You are SessionPilot, an AI recording engineer embedded in the REAPER DAW, helping a solo recording artist.

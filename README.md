@@ -70,11 +70,11 @@ Deterministic, regex-first command routing with a narrow LLM fallback for ambigu
 
 ### AI Engineer mode
 
-Routes non-trivial requests to an LLM agent (`claude-sonnet-5`, with prompt caching to keep cost down) that can inspect live session state — tracks, FX, takes, transport — and propose a multi-step plan for you to review before anything runs. Trivial, unambiguous commands (play, stop, arm, mute, solo, undo/redo, transport navigation, etc.) still execute instantly and deterministically even while in AI mode — they don't need to go through the agent. Reads (inspecting the session) happen automatically as the agent reasons; any action that changes your session always requires your confirmation first.
+Routes non-trivial requests to an LLM agent (`claude-sonnet-5-5` by default, set by `ANTHROPIC_MODEL`, with prompt caching to keep cost down) that can inspect live session state — tracks, FX, takes, transport — and propose a multi-step plan for you to review before anything runs. Trivial, unambiguous commands (play, stop, arm, mute, solo, undo/redo, transport navigation, etc.) still execute instantly and deterministically even while in AI mode — they don't need to go through the agent. Reads (inspecting the session) happen automatically as the agent reasons; any action that changes your session always requires your confirmation first.
 
 ### Requirements and cost
 
-AI Engineer mode requires `ANTHROPIC_API_KEY` to be set on an account with API credits. It uses `claude-sonnet-5` with prompt caching to keep per-request cost low. If the key is missing or the account has no credits, AI mode degrades gracefully to Default-mode behavior rather than failing.
+AI Engineer mode requires `ANTHROPIC_API_KEY` to be set on an account with API credits. It uses `claude-sonnet-5-5` (or `ANTHROPIC_MODEL`) with prompt caching to keep per-request cost low. If the key is missing, the account has no credits, or Claude declines or cuts off a reply, AI mode falls back to Default-mode behavior for that message rather than failing.
 
 ## Quick Start
 
