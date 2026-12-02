@@ -251,3 +251,26 @@ test('"down 3 dB" lowers, "up 3 dB" raises and waits for a click, "to -6 dB" set
   assert.strictEqual(up.requiresConfirmation, true);
 });
 
+test('a name that is not a track is not applied to the selected track', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-unknown');
+  const bridge = new MockBridge();
+  for (const msg of ['turn the click up', 'turn the master up 2 dB', 'mute the click']) {
+    const res = await orchestrator.processMessage(bridge, msg, { sessionId: 's-unknown' });
+    assert.ok(!(res.proposedActions || []).length, `"${msg}" proposes nothing (got ${JSON.stringify(res.proposedActions)})`);
+    assert.match(res.message, /don't see a track called/);
+  }
+  const ok = await orchestrator.processMessage(bridge, 'turn the volume up', { sessionId: 's-unknown' });
+  assert.ok((ok.proposedActions || []).some((a) => a.type === 'setTrackVolume'), 'generic "the volume" still acts on the selected track');
+});
+
+test('"dip" lowers; a big boost is worded as a question', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.deepStrictEqual(ai.extractArgs('dip the vocal volume 2 dB', 'set_volume'), { volumeDeltaDb: -2 });
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-word');
+  const bridge = new MockBridge();
+  const up = await orchestrator.processMessage(bridge, 'turn the bass up 6 dB', { sessionId: 's-word' });
+  assert.match(up.message, /^Raise "[^"]+" from \d+% to \d+% \(\+6 dB\)\? Click Confirm to apply\./);
+});
+

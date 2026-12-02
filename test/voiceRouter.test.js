@@ -1,0 +1,39 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+
+// Load the browser module with a stub session: Lead Vocal is selected.
+const tracks = [
+  { id: 't1', index: 0, name: 'Lead Vocal', volume: 1.0, isSelected: true },
+  { id: 't2', index: 1, name: 'Bass', volume: 1.0 },
+  { id: 't3', index: 2, name: 'Drums', volume: 1.0 }
+];
+global.window = { SessionPilot: {} };
+const store = { tracks, selectedTrack: tracks[0], session: { tracks } };
+window.SessionPilot.State = { get: (k) => store[k], getState: () => store, state: store };
+window.SessionPilot.API = { previewAction: async () => ({ ok: true }) };
+// eslint-disable-next-line no-eval
+eval(fs.readFileSync(path.join(__dirname, '../public/modules/voiceRouter.js'), 'utf8'));
+const VR = window.SessionPilot.VoiceRouter;
+
+test('spoken volume with a figure goes to the server in either word order', async () => {
+  for (const said of ['turn down the lead vocal 6 dB', 'turn the vocal down 3 dB', 'turn up the vocal 200 percent', 'bass volume 80 percent']) {
+    assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
+  }
+});
+
+test('spoken "turn up the click" does not move the selected track', async () => {
+  const r = await VR.route('turn up the click');
+  assert.strictEqual(r.kind, 'handled');
+  assert.match(r.reply, /don't see a track called "click"/);
+  const bass = await VR.route('turn up the bass');
+  assert.strictEqual(bass.pending.actions[0].args.trackId, 't2');
+  const plain = await VR.route('turn up the volume');
+  assert.strictEqual(plain.pending.actions[0].args.trackId, 't1');
+});
+
+test('spoken pan over 100% is capped', async () => {
+  const r = await VR.route('pan the bass 150 percent left');
+  assert.strictEqual(r.pending.actions[0].args.pan, -1);
+});

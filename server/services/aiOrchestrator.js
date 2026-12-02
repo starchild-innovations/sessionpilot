@@ -336,12 +336,30 @@ async function targetTrack(bridge, message) {
       return { ok: true, data: null, ambiguous: tied.map((tr) => tr.name) };
     }
     if (scored.length) return { ok: true, data: scored[0].track };
+    const unknown = unknownTrackName(message);
+    if (unknown) return { ok: true, data: null, unknown };
   }
   return bridge.getSelectedTrack();
 }
 
 function whichTrackReply(selected) {
+  if (selected.unknown) {
+    return `I don't see a track called "${selected.unknown}". Say a track's name, or select one and say "this track".`;
+  }
   return `Which track do you mean: ${selected.ambiguous.map((n) => `"${n}"`).join(' or ')}?`;
+}
+
+// "turn the click up" with no Click track: the word the user named, so the
+// selected track is not changed by mistake. Null when no name was given.
+const NOT_TRACK_NAMES = new Set('volume fader faders level levels gain mix pan panning track tracks way selected current same whole overall sound signal output input one thing top bottom end start beginning chorus verse bridge hook intro outro song session project take takes region loop bar bars beat left right middle center centre rest other others bit little lot'.split(' '));
+function unknownTrackName(message) {
+  const re = /\b(?:the|my)\s+([a-z][a-z0-9'-]*)/gi;
+  let m;
+  while ((m = re.exec(String(message || ''))) !== null) {
+    const word = m[1].toLowerCase();
+    if (!NOT_TRACK_NAMES.has(word)) return word;
+  }
+  return null;
 }
 
 function classifyIntent(message) {
@@ -489,7 +507,7 @@ function extractArgs(message, intent) {
         const n = parseFloat(dbMatch[2]);
         if (dbMatch[1]) return { volume: clampVol(Math.pow(10, -n / 20)) }; // "-6 dB": a level
         const absolute = /\b(to|at)\s+\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i.test(message);
-        const down = /\b(down|cut|lower|drop|reduce|decrease|quieter|softer|pull)\b/i.test(message);
+        const down = /\b(down|cut|lower|drop|reduce|decrease|quieter|softer|pull|dip|trim|attenuate|tame)\b/i.test(message);
         const up = /\b(up|boost|raise|increase|louder|push|add)\b/i.test(message);
         // "turn the vocal down 3 dB" / "boost the bass 2 dB": a change from the current level
         if (!absolute && (down || up)) return { volumeDeltaDb: down ? -n : n };
@@ -772,7 +790,7 @@ async function handleDirectAction(bridge, matched, message) {
   switch (matched.intent) {
     case 'arm_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
@@ -831,7 +849,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'mute_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
@@ -852,7 +870,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'solo_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
@@ -1068,7 +1086,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_volume': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
@@ -1085,14 +1103,19 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("What volume level? Say something like \"volume 80%\" or \"turn up\".", [], 'advice', baseContext);
       }
       const pctDisplay = Math.round(targetVolume * 100);
+      // A boost of 3 dB or more is never applied without a click.
+      const bigBoost = targetVolume > currentVol * 1.41;
+      const boostDb = currentVol > 0 ? Math.round(20 * Math.log10(targetVolume / currentVol) * 10) / 10 : null;
+      const reply = bigBoost
+        ? `Raise "${trackName}" from ${Math.round(currentVol * 100)}% to ${pctDisplay}%${boostDb !== null ? ` (+${boostDb} dB)` : ''}? Click Confirm to apply.`
+        : `Setting "${trackName}" volume to ${pctDisplay}%.`;
       return buildResponse(
-        `Setting "${trackName}" volume to ${pctDisplay}%.`,
+        reply,
         [{
           type: 'setTrackVolume',
           args: { trackIndex: selected.data.index, volume: targetVolume },
           label: `Set "${trackName}" volume to ${pctDisplay}%`,
-          // A boost of 3 dB or more is never applied without a click.
-          requiresConfirmation: targetVolume > currentVol * 1.41
+          requiresConfirmation: bigBoost
         }],
         matched.actionType,
         baseContext
@@ -1101,7 +1124,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_pan': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }
@@ -1154,7 +1177,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'track_status': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse('Which track? Name it or select it first.', [], 'advice', baseContext);
       }

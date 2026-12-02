@@ -174,13 +174,31 @@ window.SessionPilot.VoiceRouter = (() => {
       .map((track) => ({ track, score: scoreTrackMatch(track, singular) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score);
-    if (scored.length === 0) return getSelectedTrack(); // no track named
+    if (scored.length === 0) return unknownTrackName(text) ? null : getSelectedTrack(); // no track named
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const sel = getSelectedTrack();
       const tiedSelected = sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
       return tiedSelected ? tiedSelected.track : null; // several tracks fit: ask
     }
     return scored[0].track;
+  }
+
+  // "turn the click up" with no Click track: the word named, or null.
+  const NOT_TRACK_NAMES = new Set('volume fader faders level levels gain mix pan panning track tracks way selected current same whole overall sound signal output input one thing top bottom end start beginning chorus verse bridge hook intro outro song session project take takes region loop bar bars beat left right middle center centre rest other others bit little lot'.split(' '));
+  function unknownTrackName(text) {
+    const re = /\b(?:the|my)\s+([a-z][a-z0-9'-]*)/g;
+    let m;
+    while ((m = re.exec(normalizeText(text))) !== null) {
+      if (!NOT_TRACK_NAMES.has(m[1])) return m[1];
+    }
+    return null;
+  }
+
+  function noTrackReply(text) {
+    const word = unknownTrackName(text);
+    return word
+      ? `I don't see a track called "${word}". Say a track's name, or select one and say "this track".`
+      : 'Which track? Name it or select it first, then try again.';
   }
 
   function makePendingAction(actionType, args, label, requiresConfirmation = false) {
@@ -417,11 +435,13 @@ window.SessionPilot.VoiceRouter = (() => {
 
     // --- Volume / Pan controls ---
     if (/\bvolume\b|\blouder\b|\bquieter\b|\bsofter\b|\bturn (up|down)\b|\bfader\b/.test(text)) {
-      const pctMatch = text.match(/(\d+)\s*%/);
+      // A figure ("down 6 dB", "to 80 percent") is read by the server, which
+      // understands decibels and asks before a big boost.
+      if (/\d/.test(text)) {
+        return { kind: 'fallback' };
+      }
       let volume;
-      if (pctMatch) {
-        volume = parseInt(pctMatch[1], 10) / 100;
-      } else if (/\b(up|louder)\b/.test(text)) {
+      if (/\b(up|louder)\b/.test(text)) {
         const sel = namedTrackOrSelected(text);
         volume = Math.min(2.0, ((sel && sel.volume) || 1.0) + 0.1);
       } else if (/\b(down|quieter|softer)\b/.test(text)) {
@@ -430,7 +450,7 @@ window.SessionPilot.VoiceRouter = (() => {
       }
       if (volume !== undefined) {
         const sel = namedTrackOrSelected(text);
-        if (!sel) return { kind: 'handled', reply: 'Which track? Name it or select it first, then try again.' };
+        if (!sel) return { kind: 'handled', reply: noTrackReply(text) };
         const pct = Math.round(volume * 100);
         return {
           kind: 'execute',
@@ -442,9 +462,9 @@ window.SessionPilot.VoiceRouter = (() => {
 
     if (/\bpan\b/.test(text)) {
       let pan;
-      const pctPanMatch = text.match(/(\d+)\s*%?\s*(left|right)/);
+      const pctPanMatch = text.match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/);
       if (pctPanMatch) {
-        const val = parseInt(pctPanMatch[1], 10) / 100;
+        const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         pan = pctPanMatch[2] === 'left' ? -val : val;
       } else if (/\bcenter\b|\bcentre\b|\bmiddle\b/.test(text)) {
         pan = 0;
@@ -455,7 +475,7 @@ window.SessionPilot.VoiceRouter = (() => {
       }
       if (pan !== undefined) {
         const sel = namedTrackOrSelected(text);
-        if (!sel) return { kind: 'handled', reply: 'Which track? Name it or select it first, then try again.' };
+        if (!sel) return { kind: 'handled', reply: noTrackReply(text) };
         const panLabel = pan === 0 ? 'center' : pan < 0 ? `${Math.round(Math.abs(pan) * 100)}% left` : `${Math.round(pan * 100)}% right`;
         return {
           kind: 'execute',
