@@ -269,6 +269,23 @@ async function buildPlannerResponse(bridge, plan) {
   });
 }
 
+// Tell the user when AI Engineer mode could not answer. Lasting problems (key,
+// credits, outage) are shown once per session; a declined or cut-off reply is
+// shown for that message.
+const agentNoticeShown = new Map();
+
+function describeAgentFailure(err) {
+  const status = err && (err.status || err.statusCode);
+  const text = String((err && err.message) || '');
+  if (/credit balance|insufficient|billing/i.test(text)) {
+    return 'AI Engineer mode is unavailable: the Anthropic account has no credits. Default mode answered instead.';
+  }
+  if (status === 401 || status === 403) {
+    return 'AI Engineer mode is unavailable: Claude rejected the API key. Check ANTHROPIC_API_KEY. Default mode answered instead.';
+  }
+  return 'AI Engineer mode could not reach Claude, so Default mode answered instead.';
+}
+
 module.exports = {
   async processMessage(bridge, message, options = {}) {
     const sessionId = options.sessionId || 'default';
@@ -310,15 +327,27 @@ module.exports = {
     // (instant + free) even when the assistant is in AI mode.
     const profile = await userProfile.load();
     const isFastPath = Boolean(matchedIntent && FAST_PATH_INTENTS.has(matchedIntent.intent));
+    let agentNotice = null;
     if (profile.assistantMode === 'ai' && !isFastPath) {
       const agentFn = options.__agentOverride || runAgent;
       // Any agent failure (no credits, bad key, outage) falls back to Default mode.
       let agentResult = null;
+      let agentFailed = false;
       try {
         agentResult = await agentFn({ bridge, message, history: [] });
       } catch (err) {
+        agentFailed = true;
         console.warn(`[agent] AI Engineer mode failed, using Default mode: ${err && err.message}`);
+        const notice = describeAgentFailure(err);
+        if (agentNoticeShown.get(sessionId) !== notice) {
+          agentNoticeShown.set(sessionId, notice);
+          agentNotice = notice;
+        }
       }
+      if (!agentResult && !agentFailed) {
+        agentNotice = 'AI Engineer mode could not plan this one (Claude declined or ran out of room), so Default mode answered.';
+      }
+      if (agentResult) agentNoticeShown.delete(sessionId);
       if (agentResult) {
         const proposedActions = await expandWorkflowActions(bridge, agentResult.proposedActions);
         response = createAssistantResponse({
@@ -374,6 +403,11 @@ module.exports = {
           : (contextSnapshot.session && contextSnapshot.session.transportState) || 'stopped'
       }
     };
+
+    if (agentNotice && response) {
+      response.message = response.message ? `${agentNotice}\n\n${response.message}` : agentNotice;
+      response.context = { ...(response.context || {}), notice: agentNotice };
+    }
 
     sessionMemory.rememberTurn(sessionId, {
       message,

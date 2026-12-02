@@ -320,10 +320,6 @@ async function planWithLLM(message, context) {
   }
 }
 
-/**
- * The reply's text. Current Claude models may start with a thinking block,
- * so content[0] is not always the answer: join every text block instead.
- */
 // A cut-off or declined reply falls back to built-in rules; say why in the log.
 function logUnusualStop(response) {
   const stop = response && response.stop_reason;
@@ -332,6 +328,10 @@ function logUnusualStop(response) {
   }
 }
 
+/**
+ * The reply's text. Current Claude models may start with a thinking block,
+ * so content[0] is not always the answer: join every text block instead.
+ */
 function responseText(response) {
   return (response && Array.isArray(response.content) ? response.content : [])
     .filter((block) => block && block.type === 'text')

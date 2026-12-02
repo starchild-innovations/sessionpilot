@@ -85,4 +85,10 @@ test('AI mode falls back to Default mode when the agent throws (no credits, bad 
     { sessionId: 's-err', __agentOverride: failingAgent });
   assert.ok(res, 'a response comes back');
   assert.notStrictEqual(res.context && res.context.route, 'agent');
+  assert.match(res.message, /AI Engineer mode is unavailable: the Anthropic account has no credits/);
+
+  // Shown once per session for the same problem.
+  const again = await orchestrator.processMessage(bridge, 'build me a harmony stack over the bridge',
+    { sessionId: 's-err', __agentOverride: failingAgent });
+  assert.doesNotMatch(again.message || '', /AI Engineer mode is unavailable/);
 });
