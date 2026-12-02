@@ -147,7 +147,7 @@ npm test
 | `ANTHROPIC_API_KEY` | (none) | Optional for Default mode (enables Claude LLM fallback and AI session advisor). **Required for AI Engineer mode** — see [Assistant Modes](#assistant-modes). |
 | `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default): built-in planners first, then Claude for messages they cannot place. `heuristic-only`: built-in planners only, no LLM in Default mode. `off`: no planners at all, only direct commands and workflows. AI Engineer mode always uses Claude when a key is set; switch back to Default mode to keep requests local. |
 | `PORT` | `3000` | Server port |
-| `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; To use it from another device (a tablet in the studio, say), set this computer's network address here, or `0.0.0.0` plus that address or name in `ALLOWED_HOSTS`. SessionPilot has no login. |
+| `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; to use it from another device (a tablet in the studio, say), set this computer's network address here, or `0.0.0.0` plus that address or name in `ALLOWED_HOSTS`. SessionPilot has no login. |
 | `ALLOWED_HOSTS` | none | Extra host names SessionPilot answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
 
 ## Connecting to REAPER
