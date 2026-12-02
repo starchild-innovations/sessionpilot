@@ -301,12 +301,12 @@ async function planWithLLM(message, context) {
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
       model: 'claude-sonnet-5',
-      max_tokens: 300,
+      max_tokens: 2000, // room for the model's thinking as well as the reply
       system: LLM_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: `${contextLine}\n\nUser: ${message}` }]
     });
 
-    const text = (response.content[0].text || '').trim();
+    const text = responseText(response);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return null;
 
@@ -316,6 +316,18 @@ async function planWithLLM(message, context) {
     console.error('LLM planner error:', err.message);
     return null;
   }
+}
+
+/**
+ * The reply's text. Current Claude models may start with a thinking block,
+ * so content[0] is not always the answer: join every text block instead.
+ */
+function responseText(response) {
+  return (response && Array.isArray(response.content) ? response.content : [])
+    .filter((block) => block && block.type === 'text')
+    .map((block) => block.text || '')
+    .join('\n')
+    .trim();
 }
 
 async function plan({ message, context, memory }) {
@@ -393,12 +405,12 @@ async function planAdvisor({ message, context }) {
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
       model: 'claude-sonnet-5',
-      max_tokens: 200,
+      max_tokens: 2000, // room for the model's thinking as well as the reply
       system: ADVISOR_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: `${contextLine}\n\nUser: ${message}` }]
     });
 
-    const text = (response.content[0].text || '').trim();
+    const text = responseText(response);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return null;
 
@@ -412,5 +424,6 @@ async function planAdvisor({ message, context }) {
 
 module.exports = {
   plan,
-  planAdvisor
+  planAdvisor,
+  responseText
 };
