@@ -155,3 +155,14 @@ test('spoken: unknown names, two names, negation', async () => {
   assert.strictEqual((await VR.route('mute second track')).pending.actions[0].args.trackId, 't2');
 });
 
+test('spoken: selected-track phrasings and a slight pan', async () => {
+  for (const said of ['mute the selected track', 'solo the current track', 'mute that one', 'solo this one', 'arm it now', 'mute it please']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions[0].args.trackId, 't1', said);
+  }
+  const p = await VR.route('pan the bass slightly left');
+  assert.strictEqual(p.pending.actions[0].args.trackId, 't2');
+  assert.strictEqual(p.pending.actions[0].args.pan, -0.2);
+});
+

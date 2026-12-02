@@ -43,7 +43,14 @@ app.use((err, req, res, next) => {
   if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
     return res.status(400).json({ ok: false, error: 'The request body is not valid JSON.' });
   }
-  return next(err);
+  // Too large, bad encoding or charset, or anything else: a short JSON error,
+  // never Express's HTML page with a stack trace.
+  console.error('Request error:', err && err.message);
+  const status = err && (err.status || err.statusCode);
+  return res.status(status >= 400 && status < 600 ? status : 500).json({
+    ok: false,
+    error: status === 413 ? 'The request body is too large.' : 'The request could not be read.'
+  });
 });
 
 // WebSocket

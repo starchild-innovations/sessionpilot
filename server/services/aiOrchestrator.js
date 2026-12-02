@@ -177,6 +177,7 @@ const INTENT_PATTERNS = [
       /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+(?:-|minus\s+)/i,
       /^\s*(?:please\s+)?set\s+(?!(?:the\s+)?(?:tempo|bpm|time|key|grid|zoom|loop|metronome|count|pre-?roll|marker|region|project|session|sample|buffer|latency)\b)[a-z][a-z0-9 ]*?\s+(?:to|at)\s+\d+(?:\.\d+)?\s*(?:%|percent)?\s*$/i,
       /^\s*(?:please\s+)?[a-z][a-z0-9 ]*?\s+(?:up|down)\s+\d+(?:\.\d+)?\s*(?:db|decibels?)\s*$/i,
+      /^\s*(?:please\s+)?(?!(?:pan|set|the\s+tempo|tempo)\b)[a-z][a-z0-9 ]*?\s+(?:to|at)\s+\d+(?:\.\d+)?\s*(?:%|percent)\s*$/i,
       /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:to|at)\s+\d+(?:\.\d+)?\s*$/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
       /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
     intent: 'set_volume', actionType: 'safe_action'
@@ -308,6 +309,10 @@ function trackAliases(track) {
   if (/^track\s*\d+$/.test(name)) return [name]; // a default name only matches in full ("track 8")
   const aliases = new Set([name, name.replace(/\btrack\b/g, '').trim(), name.replace(/\s+bus$/, '').trim()]);
   name.split(/\s+/).filter((w) => w.length > 3 && !GENERIC_TRACK_WORDS.has(w)).forEach((w) => aliases.add(w));
+  // The same nicknames the voice router knows, so typed and spoken agree.
+  if (name.includes('lead') && /vocal|vox/.test(name)) ['lead', 'lead vocal', 'main vocal', 'main vox', 'lead vox', 'vox'].forEach((a) => aliases.add(a));
+  if (/adlib|ad lib/.test(name)) ['adlib', 'adlibs', 'ad lib', 'ad libs'].forEach((a) => aliases.add(a));
+  if (name.includes('cue mix')) ['cue mix', 'headphone mix', 'headphones'].forEach((a) => aliases.add(a));
   return [...aliases].filter((a) => a.length > 2 && !GENERIC_TRACK_WORDS.has(a));
 }
 
@@ -680,6 +685,9 @@ function extractArgs(message, intent) {
         return { pan: pctPanMatch[2].toLowerCase() === 'left' ? -val : val };
       }
       if (/\bcenter\b|\bcentre\b|\bmiddle\b/i.test(message)) return { pan: 0 };
+      if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit)\b/i.test(message) && /\b(left|right)\b/i.test(message)) {
+        return { panDelta: /\bleft\b/i.test(message) ? -0.2 : 0.2 };
+      }
       if (/\bleft\b/i.test(message)) return { pan: -1.0 };
       if (/\bright\b/i.test(message)) return { pan: 1.0 };
       const numPan = message.match(/pan\s*(?:to\s*)?(-?\d+(?:\.\d+)?)/i);
@@ -1311,7 +1319,11 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
-      const panVal = args.pan;
+      let panVal = args.pan;
+      if (panVal === undefined && args.panDelta !== undefined) {
+        const current = Number(selected.data.pan) || 0;
+        panVal = Math.max(-1, Math.min(1, Math.round((current + args.panDelta) * 100) / 100));
+      }
       if (panVal === undefined) {
         return buildResponse("Which direction? Say \"pan left\", \"pan right\", or \"pan center\".", [], 'advice', baseContext);
       }

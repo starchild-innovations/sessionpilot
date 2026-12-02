@@ -256,8 +256,9 @@ window.SessionPilot.VoiceRouter = (() => {
     const byNumber = trackByNumber(targetPhrase);
     if (byNumber === null) { lastProblem = `There is no track ${numberSaid(targetPhrase)}.`; return null; }
 
-    if (!normalizedTarget) return selectedTrack || null;
-    if (/^(selected|current|this|that|it)( track)?$/.test(normalizedTarget)) {
+    const bareTarget = normalizedTarget.replace(/\b(the|please|now|just|again|for me)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!bareTarget) return selectedTrack || null;
+    if (/^(selected|current|this|that|it)( track| one)?$/.test(bareTarget)) {
       return selectedTrack || null;
     }
 
@@ -609,6 +610,8 @@ window.SessionPilot.VoiceRouter = (() => {
         pan = pctPanMatch[2] === 'left' ? -val : val;
       } else if (/\bcenter\b|\bcentre\b|\bmiddle\b/.test(text)) {
         pan = 0;
+      } else if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit)\b/i.test(text) && /\b(left|right)\b/.test(text)) {
+        pan = 'slight'; // a small move from where the track is now
       } else if (/\bleft\b/.test(text)) {
         pan = -1.0;
       } else if (/\bright\b/.test(text)) {
@@ -617,6 +620,10 @@ window.SessionPilot.VoiceRouter = (() => {
       if (pan !== undefined) {
         const sel = namedTrackOrSelected(text);
         if (!sel) return { kind: 'handled', reply: noTrackReply(text) };
+        if (pan === 'slight') {
+          const step = /\bleft\b/.test(text) ? -0.2 : 0.2;
+          pan = Math.max(-1, Math.min(1, Math.round(((Number(sel.pan) || 0) + step) * 100) / 100));
+        }
         const panLabel = pan === 0 ? 'center' : pan < 0 ? `${Math.round(Math.abs(pan) * 100)}% left` : `${Math.round(pan * 100)}% right`;
         return {
           kind: 'execute',

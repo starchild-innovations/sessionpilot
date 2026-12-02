@@ -495,3 +495,18 @@ test('unknown names never fall back to the selected track; ordinals; two names; 
   assert.strictEqual((await first('arm the lead vocal for recording', 'armTrack')).args.trackIndex, 4);
 });
 
+test('"slightly left" is a small move; nicknames typed; "<name> to N percent"', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r57');
+  const bridge = new MockBridge();
+  const first = async (m, type) => ((await orchestrator.processMessage(bridge, m, { sessionId: 's-r57' })).proposedActions || []).find((a) => a.type === type);
+  const slight = await first('pan the bass slightly left', 'setTrackPan');
+  assert.strictEqual(slight.args.trackIndex, 1);
+  assert.strictEqual(slight.args.pan, -0.2);
+  assert.strictEqual((await first('pan the bass a little right', 'setTrackPan')).args.pan, 0.2);
+  assert.strictEqual((await first('pan the bass left', 'setTrackPan')).args.pan, -1);
+  assert.strictEqual((await first('mute vox', 'muteTrack')).args.trackIndex, 4);
+  assert.strictEqual((await first('mute ad libs', 'muteTrack')).args.trackIndex, 7);
+  assert.strictEqual((await first('lead vocal to 80 percent', 'setTrackVolume')).args.volume, 0.8);
+});
+
