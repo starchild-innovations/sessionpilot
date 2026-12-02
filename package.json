@@ -8,6 +8,9 @@
     "type": "git",
     "url": "git+https://github.com/starchild-innovations/sessionpilot.git"
   },
+  "engines": {
+    "node": ">=22"
+  },
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

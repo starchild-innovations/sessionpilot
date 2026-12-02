@@ -78,6 +78,8 @@ AI Engineer mode requires `ANTHROPIC_API_KEY` to be set on an account with API c
 
 ## Quick Start
 
+Needs Node.js 22 or later. SessionPilot starts with a simulated REAPER session, so you can try it before connecting REAPER (see [Connecting to REAPER](#connecting-to-reaper)).
+
 ```
 npm install
 npm start
@@ -402,6 +404,20 @@ You can chain multiple commands with "then":
 - "Go to bar 8 then hit play"
 - "Stop then go to start"
 
+## Data and AI services
+
+- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with your session details: project name, track names, tempo and sections, plus a short summary of your saved preferences. Without a key, SessionPilot uses built-in rules and sends nothing.
+- Voice control uses your web browser's speech recognition, which may send audio to Google or Microsoft, depending on the browser.
+- Your profile and preferences are saved on your computer, in `user_profile.json`.
+
+## Security
+
+Please report security problems privately, as described in the [security policy](https://github.com/starchild-innovations/.github/blob/main/SECURITY.md), not in a public issue.
+
+## Contributing
+
+Issues and pull requests are welcome. See the [contributing guide](https://github.com/starchild-innovations/.github/blob/main/CONTRIBUTING.md).
+
 ## License
 
-MIT
+MIT. Copyright (c) 2026 Starchild Innovations LLC. See [LICENSE](LICENSE).
