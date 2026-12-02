@@ -159,6 +159,17 @@ window.SessionPilot.VoiceRouter = (() => {
     return scored[0].track;
   }
 
+  // "pan the bass left" / "bass volume up": the named track, else the selected one.
+  function namedTrackOrSelected(text) {
+    const phrase = normalizeText(text)
+      .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|track)\b/g, ' ')
+      .replace(/[0-9%]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!phrase) return getSelectedTrack();
+    return resolveTrackReference(phrase) || getSelectedTrack();
+  }
+
   function makePendingAction(actionType, args, label, requiresConfirmation = false) {
     return {
       actions: [{
@@ -390,14 +401,14 @@ window.SessionPilot.VoiceRouter = (() => {
       if (pctMatch) {
         volume = parseInt(pctMatch[1], 10) / 100;
       } else if (/\b(up|louder)\b/.test(text)) {
-        const sel = getSelectedTrack();
+        const sel = namedTrackOrSelected(text);
         volume = Math.min(2.0, ((sel && sel.volume) || 1.0) + 0.1);
       } else if (/\b(down|quieter|softer)\b/.test(text)) {
-        const sel = getSelectedTrack();
+        const sel = namedTrackOrSelected(text);
         volume = Math.max(0, ((sel && sel.volume) || 1.0) - 0.1);
       }
       if (volume !== undefined) {
-        const sel = getSelectedTrack();
+        const sel = namedTrackOrSelected(text);
         if (!sel) return { kind: 'handled', reply: 'Select a track first to adjust volume.' };
         const pct = Math.round(volume * 100);
         return {
@@ -422,7 +433,7 @@ window.SessionPilot.VoiceRouter = (() => {
         pan = 1.0;
       }
       if (pan !== undefined) {
-        const sel = getSelectedTrack();
+        const sel = namedTrackOrSelected(text);
         if (!sel) return { kind: 'handled', reply: 'Select a track first to adjust pan.' };
         const panLabel = pan === 0 ? 'center' : pan < 0 ? `${Math.round(Math.abs(pan) * 100)}% left` : `${Math.round(pan * 100)}% right`;
         return {
