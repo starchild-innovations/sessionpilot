@@ -81,6 +81,8 @@ AI Engineer mode requires `ANTHROPIC_API_KEY` to be set on an account with API c
 Needs Node.js 22 or later. SessionPilot starts with a simulated REAPER session, so you can try it before connecting REAPER (see [Connecting to REAPER](#connecting-to-reaper)).
 
 ```
+git clone https://github.com/starchild-innovations/sessionpilot.git
+cd sessionpilot
 npm install
 cp .env.example .env    # Windows: copy .env.example .env
 npm start
