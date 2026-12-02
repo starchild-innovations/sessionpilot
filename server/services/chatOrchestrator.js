@@ -8,7 +8,7 @@ const sessionMemory = require('./sessionMemory');
 const { buildSessionContext } = require('./contextBuilder');
 const planner = require('./llmPlanner');
 const intakeService = require('./intakeService');
-const { runAgent } = require('./agentPlanner');
+const { runAgent, isAgentAvailable } = require('./agentPlanner');
 const userProfile = require('./userProfile');
 
 // Intents cheap and unambiguous enough to always run deterministically,
@@ -275,6 +275,9 @@ async function buildPlannerResponse(bridge, plan) {
 const agentNoticeShown = new Map();
 
 function describeAgentFailure(err) {
+  if (err && err.noKey) {
+    return 'AI Engineer mode needs ANTHROPIC_API_KEY in .env (see the README). Default mode answered instead.';
+  }
   const status = err && (err.status || err.statusCode);
   const text = String((err && err.message) || '');
   if (/credit balance|insufficient|billing/i.test(text)) {
@@ -282,6 +285,15 @@ function describeAgentFailure(err) {
   }
   if (status === 401 || status === 403) {
     return 'AI Engineer mode is unavailable: Claude rejected the API key. Check ANTHROPIC_API_KEY. Default mode answered instead.';
+  }
+  if (status === 404) {
+    return 'AI Engineer mode is unavailable: Claude does not recognise the model. Check ANTHROPIC_MODEL. Default mode answered instead.';
+  }
+  if (status === 400) {
+    return 'AI Engineer mode is unavailable: Claude rejected the request (400). Default mode answered instead.';
+  }
+  if (status === 429) {
+    return 'AI Engineer mode is rate-limited by Claude right now, so Default mode answered. Try again shortly.';
   }
   return 'AI Engineer mode could not reach Claude, so Default mode answered instead.';
 }
@@ -333,11 +345,17 @@ module.exports = {
       // Any agent failure (no credits, bad key, outage) falls back to Default mode.
       let agentResult = null;
       let agentFailed = false;
+      const noKey = !options.__agentOverride && !isAgentAvailable();
       try {
+        if (noKey) {
+          const err = new Error('no key');
+          err.noKey = true;
+          throw err;
+        }
         agentResult = await agentFn({ bridge, message, history: [] });
       } catch (err) {
         agentFailed = true;
-        console.warn(`[agent] AI Engineer mode failed, using Default mode: ${err && err.message}`);
+        if (!err.noKey) console.warn(`[agent] AI Engineer mode failed, using Default mode: ${err && err.message}`);
         const notice = describeAgentFailure(err);
         if (agentNoticeShown.get(sessionId) !== notice) {
           agentNoticeShown.set(sessionId, notice);

@@ -31,6 +31,11 @@ Guidelines:
 - If the request is a question, answer it from the reads and propose no writes.
 - If the request is ambiguous, ask one clarifying question and propose no writes.`;
 
+// AI Engineer mode needs a key and the optional SDK.
+function isAgentAvailable() {
+  return Boolean(process.env.ANTHROPIC_API_KEY && Anthropic);
+}
+
 function getClient() {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || !Anthropic) return null;
@@ -120,4 +125,4 @@ async function runAgent({ client, bridge, message, history = [] }) {
   };
 }
 
-module.exports = { runAgent, AGENT_SYSTEM_PROMPT };
+module.exports = { runAgent, isAgentAvailable, AGENT_SYSTEM_PROMPT };

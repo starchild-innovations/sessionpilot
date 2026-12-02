@@ -92,3 +92,29 @@ test('AI mode falls back to Default mode when the agent throws (no credits, bad 
     { sessionId: 's-err', __agentOverride: failingAgent });
   assert.doesNotMatch(again.message || '', /AI Engineer mode is unavailable/);
 });
+
+test('AI mode without a key says it needs ANTHROPIC_API_KEY, once per session', async () => {
+  const saved = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  try {
+    await userProfile.updateField('assistantMode', 'ai');
+    markIntakeComplete('s-nokey');
+    const bridge = new MockBridge();
+    const first = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook', { sessionId: 's-nokey' });
+    assert.match(first.message, /needs ANTHROPIC_API_KEY/);
+    assert.doesNotMatch(first.message, /declined/);
+    const second = await orchestrator.processMessage(bridge, 'build me a harmony stack over the bridge', { sessionId: 's-nokey' });
+    assert.doesNotMatch(second.message || '', /needs ANTHROPIC_API_KEY/);
+  } finally {
+    if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+  }
+});
+
+test('a wrong model name points to ANTHROPIC_MODEL', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-404');
+  const bridge = new MockBridge();
+  const notFound = async () => { const e = new Error('model not found'); e.status = 404; throw e; };
+  const res = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook', { sessionId: 's-404', __agentOverride: notFound });
+  assert.match(res.message, /Check ANTHROPIC_MODEL/);
+});
