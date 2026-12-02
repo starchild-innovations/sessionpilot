@@ -44,8 +44,10 @@ app.get('*', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log(`SessionPilot for REAPER running at http://localhost:${PORT}`);
+// Only this computer by default; set HOST=0.0.0.0 to allow other machines.
+const HOST = process.env.HOST || '127.0.0.1';
+server.listen(PORT, HOST, () => {
+  console.log(`SessionPilot for REAPER running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   console.log(`Bridge: ${bridge.constructor.name}`);
   if (bridge instanceof JsonQueueReaperBridge) {
     console.log(`Bridge directory: ${bridgeRoot}`);

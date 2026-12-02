@@ -32,6 +32,9 @@ Guidelines:
 - If the request is ambiguous, ask one clarifying question and propose no writes.`;
 
 function getClient() {
+  // 'heuristic-only' and 'off' mean no LLM at all, in AI Engineer mode too.
+  const mode = (process.env.SESSIONPILOT_PLANNER_MODE || 'heuristic').toLowerCase();
+  if (mode === 'off' || mode === 'heuristic-only') return null;
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || !Anthropic) return null;
   return new Anthropic({ apiKey });
