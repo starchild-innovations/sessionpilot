@@ -6,7 +6,19 @@ const fs = require('fs');
 const healthCheck = require('../services/sessionHealthCheck');
 
 module.exports = function setupWebSocket(server, bridge) {
-  const wss = new WebSocket.Server({ server });
+  // Browsers let any website open a WebSocket to localhost, so only accept
+  // connections from SessionPilot's own page. Clients without an Origin header
+  // (not browsers) are allowed.
+  function sameOrigin({ origin, req }) {
+    if (!origin) return true;
+    try {
+      return new URL(origin).host === req.headers.host;
+    } catch {
+      return false;
+    }
+  }
+
+  const wss = new WebSocket.Server({ server, verifyClient: sameOrigin });
 
   /**
    * Broadcast a message to all connected clients.
