@@ -177,3 +177,11 @@ test('spoken: "turn the headphones down" is not a cue-mix setup; nudge pans', as
   assert.strictEqual(p.pending.actions[0].args.pan, -0.3);
 });
 
+test('spoken: headphones with no cue track hint; moderate move', async () => {
+  const r = await VR.route('turn up the headphones');
+  assert.ok(r.kind === 'handled' || r.kind === 'fallback', r.kind);
+  if (r.kind === 'handled') assert.match(r.reply, /set up a headphone mix/);
+  const m = await VR.route('move the bass to the right');
+  assert.strictEqual(m.pending.actions[0].args.pan, 0.5);
+});
+

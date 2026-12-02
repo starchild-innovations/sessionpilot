@@ -60,7 +60,7 @@ const { broadcast } = require('./websocket')(server, bridge);
 app.set('wsBroadcast', broadcast);
 
 // An unknown API path is a JSON 404, not the app's page.
-app.all('/api/*', (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
+app.all(['/api', '/api/*'], (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
 
 // Fallback to index.html for SPA-like behavior
 app.get('*', (req, res) => {

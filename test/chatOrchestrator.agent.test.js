@@ -537,3 +537,26 @@ test('pan "left 30%" and "nudge ... a bit left"', async () => {
   assert.strictEqual(ai.classifyIntent('move the bass a bit to the right').intent, 'set_pan');
 });
 
+test('headphone phrasings with a Cue Mix track; existing cue mix; sends; moderate move', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-cue2');
+  const bridge = new MockBridge();
+  bridge._tracks.push({ ...bridge._tracks[0], id: 'track_cue', index: 8, name: 'Cue Mix', isSelected: false, volume: 1.0, pan: 0 });
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-cue2' });
+  const first = async (m, type) => ((await say(m)).proposedActions || []).find((a) => a.type === type);
+  for (const m of ['lower the headphones', 'the headphones are too loud', 'I want the headphones louder', 'I need the headphones louder']) {
+    const a = await first(m, 'setTrackVolume');
+    assert.ok(a, `${m}: a volume change`);
+    assert.strictEqual(a.args.trackIndex, 8, m);
+  }
+  const dup = await say('set up a headphone mix');
+  assert.ok(!(dup.proposedActions || []).some((a) => a.type === 'createTrack'), 'no duplicate cue mix');
+  assert.match(dup.message, /already have a cue mix track/);
+  assert.ok((await say('set up a new headphone mix')).proposedActions.some((a) => a.type === 'createTrack'));
+  const send = await say('turn up the vocal in my headphones');
+  assert.ok(!(send.proposedActions || []).length);
+  assert.match(send.message, /only in your headphones/);
+  assert.strictEqual((await first('move the adlibs to the right', 'setTrackPan')).args.pan, 0.5);
+  assert.strictEqual((await first('move the adlibs hard right', 'setTrackPan')).args.pan, 1);
+});
+

@@ -57,7 +57,7 @@ const INTENT_PATTERNS = [
     patterns: [/headphone/i, /cue\s*mix/i, /hear\s*(myself|reverb).*while.*record/i, /monitor.*mix/i, /vocal.*reverb.*headphone/i],
     intent: 'setup_headphone_mix', workflow: 'setupHeadphoneMix', actionType: 'needs_confirmation',
     // "mute the cue mix", "headphones louder": a command for that track, not a new cue mix
-    skipIf: (message) => /\b(?:mute|unmute|solo|unsolo|arm|disarm|pan|louder|quieter|softer|turn|bring|volume|level|fader|up|down|db|decibels?|percent|select|rename)\b|%/i.test(message) && !/\b(?:set\s*up|setup|create|build|add|new|make\s+(?:a|me|my)|need|want|can'?t\s+hear|cannot\s+hear|reverb)\b/i.test(message)
+    skipIf: (message) => /\b(?:mute|unmute|solo|unsolo|arm|disarm|pan|louder|quieter|softer|turn|bring|volume|level|fader|up|down|db|decibels?|percent|select|rename|lower|raise|reduce|boost|cut|loud|quiet|too)\b|%/i.test(message) && !/\b(?:set\s*up|setup|create|build|add|new|another|make\s+(?:a|me|my)|(?:need|want)\s+(?:a|an|my\s+own)\b|can'?t\s+hear|cannot\s+hear|reverb)\b/i.test(message)
   },
 
   // Comp takes
@@ -181,7 +181,7 @@ const INTENT_PATTERNS = [
       /^\s*(?:please\s+)?[a-z][a-z0-9 ]*?\s+(?:up|down)\s+\d+(?:\.\d+)?\s*(?:db|decibels?)\s*$/i,
       /^\s*(?:please\s+)?(?!(?:pan|set|the\s+tempo|tempo)\b)[a-z][a-z0-9 ]*?\s+(?:to|at)\s+\d+(?:\.\d+)?\s*(?:%|percent)\s*$/i,
       /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:to|at)\s+\d+(?:\.\d+)?\s*$/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
-      /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
+      /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?(?:lower|raise|reduce|boost)\s+(?:the|my|it|this)\b/i, /^\s*(?:the|my)\s+[a-z0-9 ]+?\s+(?:is|are)\s+too\s+(?:loud|hot)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
     intent: 'set_volume', actionType: 'safe_action'
   },
   {
@@ -426,6 +426,13 @@ async function targetTrack(bridge, message) {
     }
     if (byNumber === null) return { ok: true, data: null, noNumber: parseInt(num[1], 10), trackCount: list.data.length };
     const scored = scoreNamedTracks(list.data, text);
+    // "turn up the vocal in my headphones": a track named alongside the cue mix
+    // means its level in the headphones (a send), which SessionPilot can't set yet.
+    if (/ in (?:my |the )?(?:headphones?|headphone mix|cue mix|cans) /.test(text)) {
+      const other = scored.find((s) => !/\bcue mix\b|\bheadphone/i.test(String(s.track.name || '')));
+      const cueTrack = scored.find((s) => /\bcue mix\b|\bheadphone/i.test(String(s.track.name || '')));
+      if (other && cueTrack) return { ok: true, data: null, sendAsk: { track: other.track.name, cue: cueTrack.track.name } };
+    }
     // "solo bass and drums": two different tracks named, so one at a time.
     const parts = text.split(/ (?:and|plus) /).filter((part) => part.trim());
     if (parts.length > 1) {
@@ -457,6 +464,9 @@ async function targetTrack(bridge, message) {
 }
 
 function whichTrackReply(selected) {
+  if (selected.sendAsk) {
+    return `Do you mean "${selected.sendAsk.track}" only in your headphones? That is its send to "${selected.sendAsk.cue}", which SessionPilot can't change yet; set it in REAPER's routing window. To change the whole headphone mix, say "headphones louder".`;
+  }
   if (selected.multi) return 'I change one track at a time. Which track first?';
   if (selected.conflict) {
     const c = selected.conflict;
@@ -678,8 +688,10 @@ function extractArgs(message, intent) {
         if (n > 2 && n <= 12) return { askUnit: n };
         return { volume: clampVol(n > 2 ? n / 100 : n) };
       }
-      if (/\b(up|louder)\b/i.test(message)) return { volumeDelta: 0.1 };
-      if (/\b(down|quieter|softer|dip|tame|attenuate)\b/i.test(message)) return { volumeDelta: -0.1 };
+      if (/\btoo\s+(?:loud|hot)\b/i.test(message)) return { volumeDelta: -0.1 };
+      if (/\btoo\s+(?:quiet|soft)\b/i.test(message)) return { volumeDelta: 0.1 };
+      if (/\b(up|louder|raise|boost|increase)\b/i.test(message)) return { volumeDelta: 0.1 };
+      if (/\b(down|quieter|softer|dip|tame|attenuate|lower|reduce|decrease)\b/i.test(message)) return { volumeDelta: -0.1 };
       return {};
     }
 
@@ -695,6 +707,10 @@ function extractArgs(message, intent) {
       if (/\bcenter\b|\bcentre\b|\bmiddle\b/i.test(message)) return { pan: 0 };
       if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit|nudge)\b/i.test(message) && /\b(left|right)\b/i.test(message)) {
         return { panDelta: /\bleft\b/i.test(message) ? -0.2 : 0.2 };
+      }
+      // "move/shift the bass right" without "hard": halfway, not all the way
+      if (/^\s*(?:please\s+)?(?:move|shift)\b/i.test(message) && !/\b(?:hard|all the way|fully|completely)\b/i.test(message) && /\b(left|right)\b/i.test(message)) {
+        return { pan: /\bleft\b/i.test(message) ? -0.5 : 0.5 };
       }
       if (/\bleft\b/i.test(message)) return { pan: -1.0 };
       if (/\bright\b/i.test(message)) return { pan: 1.0 };
@@ -953,7 +969,7 @@ async function handleDirectAction(bridge, matched, message) {
   switch (matched.intent) {
     case 'arm_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
@@ -973,7 +989,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'disarm_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) {
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) {
         return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       }
       if (!selected.ok || !selected.data) {
@@ -1015,7 +1031,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'select_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse('Which track should I select? Say its name or number.', [], 'advice', baseContext);
       }
@@ -1035,7 +1051,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'mute_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
@@ -1056,7 +1072,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'solo_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
@@ -1083,7 +1099,7 @@ async function handleDirectAction(bridge, matched, message) {
       const selected = !plain || /^(?:(?:this|that|current|selected)\s+)?track$|^(?:it|this|that)$/i.test(plain)
         ? await bridge.getSelectedTrack()
         : await targetTrack(bridge, `rename the ${plain}`);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) {
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) {
         return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       }
       if (!selected.ok || !selected.data) {
@@ -1281,7 +1297,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_volume': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
@@ -1322,7 +1338,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_pan': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }
@@ -1379,7 +1395,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'track_status': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse('Which track? Name it or select it first.', [], 'advice', baseContext);
       }
@@ -1836,6 +1852,18 @@ module.exports = {
 
     // Handle workflow-based intents
     if (matched.workflow) {
+      if (matched.intent === 'setup_headphone_mix' && !/\b(?:another|second|new)\b/i.test(message)) {
+        const list = await bridge.listTracks();
+        const cue = list && list.ok && Array.isArray(list.data)
+          ? list.data.find((tr) => /\bcue mix\b|\bheadphone/i.test(String(tr.name || '')))
+          : null;
+        if (cue) {
+          return buildResponse(
+            `You already have a cue mix track, "${cue.name}". To change it, say something like "headphones louder" or "mute the cue mix". To build another anyway, say "set up a new headphone mix".`,
+            [], 'advice'
+          );
+        }
+      }
       const args = extractArgs(message, matched.intent);
       const preview = await workflowService.previewWorkflow(bridge, matched.workflow, args);
       if (!preview.ok) {

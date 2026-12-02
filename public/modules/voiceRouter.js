@@ -275,7 +275,11 @@ window.SessionPilot.VoiceRouter = (() => {
     const picked = pickTrack(scored, byNumber, numberSaid(targetPhrase), singularWords !== nameWords);
     if (picked !== undefined) return picked;
     const left = leftoverNameWords(targetPhrase);
-    if (left.length) lastProblem = `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
+    if (left.length) {
+      lastProblem = left.some((w) => /^(headphones?|cue)$/.test(w))
+        ? 'There is no headphone cue mix track yet. Say "set up a headphone mix" to create one.'
+        : `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
+    }
     return null;
   }
 
@@ -304,7 +308,9 @@ window.SessionPilot.VoiceRouter = (() => {
     // "turn up kick" with no Kick track: say so, never use the selected track.
     const left = leftoverNameWords(text);
     if (left.length) {
-      lastProblem = `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
+      lastProblem = left.some((w) => /^(headphones?|cue)$/.test(w))
+        ? 'There is no headphone cue mix track yet. Say "set up a headphone mix" to create one.'
+        : `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
       return null;
     }
     return getSelectedTrack(); // no track named
@@ -614,6 +620,8 @@ window.SessionPilot.VoiceRouter = (() => {
         pan = 0;
       } else if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit|nudge)\b/i.test(text) && /\b(left|right)\b/.test(text)) {
         pan = 'slight'; // a small move from where the track is now
+      } else if (/^(?:please )?(?:move|shift)\b/.test(text) && !/\b(?:hard|all the way|fully|completely)\b/.test(text) && /\b(left|right)\b/.test(text)) {
+        pan = /\bleft\b/.test(text) ? -0.5 : 0.5; // "move the adlibs right": halfway
       } else if (/\bleft\b/.test(text)) {
         pan = -1.0;
       } else if (/\bright\b/.test(text)) {
@@ -778,7 +786,7 @@ window.SessionPilot.VoiceRouter = (() => {
     }
 
     // "turn the headphones down" is a command for that track; only a setup request builds a cue mix
-    if (/\b(cue mix|headphone mix|headphones)\b/.test(text) && !(/\b(?:mute|unmute|solo|unsolo|arm|disarm|pan|louder|quieter|softer|turn|bring|volume|level|fader|up|down|db|decibels?|percent|select|rename)\b|%/i.test(text) && !/\b(?:set\s*up|setup|create|build|add|new|make\s+(?:a|me|my)|need|want|can'?t\s+hear|cannot\s+hear|reverb)\b/i.test(text))) {
+    if (/\b(cue mix|headphone mix|headphones)\b/.test(text) && !(/\b(?:mute|unmute|solo|unsolo|arm|disarm|pan|louder|quieter|softer|turn|bring|volume|level|fader|up|down|db|decibels?|percent|select|rename|lower|raise|reduce|boost|cut|loud|quiet|too)\b|%/i.test(text) && !/\b(?:set\s*up|setup|create|build|add|new|another|make\s+(?:a|me|my)|(?:need|want)\s+(?:a|an|my\s+own)\b|can'?t\s+hear|cannot\s+hear|reverb)\b/i.test(text))) {
       return previewWorkflow('setupHeadphoneMix', {}, 'Previewing a headphone cue mix.');
     }
 
