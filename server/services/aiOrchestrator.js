@@ -228,6 +228,11 @@ const INTENT_PATTERNS = [
   { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i], intent: 'create_track', actionType: 'safe_action' },
   { patterns: [/duplicate/i, /\bcopy\s+(this|that|the)?\s*track/i], intent: 'duplicate_track', actionType: 'safe_action' },
   { patterns: [/marker/i, /drop\s*(a\s*)?marker/i], intent: 'insert_marker', actionType: 'safe_action' },
+  // "Is the vocal armed?" - answer from the session instead of acting
+  {
+    patterns: [/^(?:(?:ok(?:ay)?|so|um+|uh+|hey|well)\b[\s,]*)*(is|are)\b.*\b(armed|muted|soloed|solo'?d|monitoring|monitored)\b/i],
+    intent: 'track_status', actionType: 'advice'
+  },
   {
     patterns: [/what.*session/i, /session\s*(info|status|summary)/i, /project\s*(info|status|summary)/i, /show.*track/i],
     intent: 'session_info', actionType: 'advice'
@@ -273,37 +278,66 @@ const INTENT_PATTERNS = [
  */
 // "How should I set up a vocal chain?" asks for advice; it must not run the
 // vocal-setup workflow. Polite commands ("can you set up a vocal track") still do.
-const QUESTION_RE = /^\s*(how|what|which|why|when|where|should|shall i|is|are|do i|do we|does|did|can i|could i|would it|will it)\b/i;
+const LEADING_FILLER_RE = /^(?:(?:ok(?:ay)?|so|um+|uh+|and|hey|well|alright|right|hmm+|like|now)\b[\s,.!-]*)+/i;
+const QUESTION_START_RE = /^(how|what|which|why|when|where|should|shall i|is|are|am i|have i|has|do i|do we|do you think|does|did|can i|could i|would it|would you say|will it|any reason)\b/i;
+const QUESTION_ANYWHERE_RE = /\b(do you think|would you say|should i|should we|do i need|is it (a good idea|ok|okay|worth))\b/i;
+const POLITE_COMMAND_RE = /^(can|could|would|will) you\b/i;
 function isQuestion(message) {
-  return QUESTION_RE.test(String(message || ''));
+  const raw = String(message || '').trim();
+  const text = raw.replace(LEADING_FILLER_RE, '').trim();
+  if (POLITE_COMMAND_RE.test(text) && !QUESTION_ANYWHERE_RE.test(text)) return false;
+  return QUESTION_START_RE.test(text) || QUESTION_ANYWHERE_RE.test(text) || /\?\s*$/.test(raw);
 }
 
 // The track a message names ("mute the drums"), or else the selected track.
+// "this/that/current/selected track" and "it" mean the selected track; generic
+// words and REAPER's default "Track N" names never match on their own; simple
+// plurals match ("the doubles"); a name that fits several tracks asks which.
+const GENERIC_TRACK_WORDS = new Set(['track', 'tracks', 'audio', 'midi', 'channel', 'input', 'group', 'folder', 'the', 'this', 'that']);
+
 function trackAliases(track) {
   const name = String(track.name || '').toLowerCase().trim();
+  if (/^track\s*\d+$/.test(name)) return [name]; // a default name only matches in full ("track 8")
   const aliases = new Set([name, name.replace(/\btrack\b/g, '').trim(), name.replace(/\s+bus$/, '').trim()]);
-  name.split(/\s+/).filter((w) => w.length > 3).forEach((w) => aliases.add(w));
-  return [...aliases].filter((a) => a.length > 2);
+  name.split(/\s+/).filter((w) => w.length > 3 && !GENERIC_TRACK_WORDS.has(w)).forEach((w) => aliases.add(w));
+  return [...aliases].filter((a) => a.length > 2 && !GENERIC_TRACK_WORDS.has(a));
+}
+
+function messageText(message) {
+  const words = String(message || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+  // add singular forms: "doubles" -> "double", "drums" stays matchable as "drum" and "drums"
+  const extra = words.filter((w) => w.length > 3 && /s$/.test(w) && !/ss$/.test(w)).map((w) => w.slice(0, -1));
+  return ' ' + words.join(' ') + ' ' + extra.join(' ') + ' ';
 }
 
 async function targetTrack(bridge, message) {
-  const text = ' ' + String(message || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+  const text = messageText(message);
+  if (/ (this|that|current|selected) track | it /.test(text)) return bridge.getSelectedTrack();
   const list = await bridge.listTracks();
   if (list && list.ok && Array.isArray(list.data)) {
-    let best = null;
-    let bestScore = 0;
+    const scored = [];
     for (const track of list.data) {
       const full = String(track.name || '').toLowerCase().trim();
+      let score = 0;
       for (const alias of trackAliases(track)) {
-        if (text.includes(' ' + alias + ' ')) {
-          const score = alias.length + (alias === full ? 100 : 0);
-          if (score > bestScore) { best = track; bestScore = score; }
-        }
+        if (text.includes(' ' + alias + ' ')) score = Math.max(score, alias.length + (alias === full ? 100 : 0));
       }
+      if (score > 0) scored.push({ track, score });
     }
-    if (best) return { ok: true, data: best };
+    scored.sort((x, y) => y.score - x.score);
+    if (scored.length > 1 && scored[0].score === scored[1].score) {
+      const tied = scored.filter((s) => s.score === scored[0].score).map((s) => s.track);
+      const selectedTied = tied.find((tr) => tr.isSelected);
+      if (selectedTied) return { ok: true, data: selectedTied };
+      return { ok: true, data: null, ambiguous: tied.map((tr) => tr.name) };
+    }
+    if (scored.length) return { ok: true, data: scored[0].track };
   }
   return bridge.getSelectedTrack();
+}
+
+function whichTrackReply(selected) {
+  return `Which track do you mean: ${selected.ambiguous.map((n) => `"${n}"`).join(' or ')}?`;
 }
 
 function classifyIntent(message) {
@@ -442,10 +476,16 @@ function extractArgs(message, intent) {
 
     case 'set_volume': {
       // Parse volume like "volume 80%", "volume to 0.5", "turn up", "louder"
-      const pctMatch = message.match(/(\d+)\s*%/);
-      if (pctMatch) return { volume: parseInt(pctMatch[1], 10) / 100 };
+      // "80%", "80 percent" and a bare "volume 80" are percentages; "volume 0.5" is a gain.
+      // Never more than 200% (+6 dB) from a chat message.
+      const clampVol = (v) => Math.max(0, Math.min(2, v));
+      const pctMatch = message.match(/(\d+(?:\.\d+)?)\s*(?:%|percent\b)/i);
+      if (pctMatch) return { volume: clampVol(parseFloat(pctMatch[1]) / 100) };
       const numMatch = message.match(/volume\s*(?:to\s*)?(\d+(?:\.\d+)?)/i);
-      if (numMatch) return { volume: parseFloat(numMatch[1]) };
+      if (numMatch) {
+        const n = parseFloat(numMatch[1]);
+        return { volume: clampVol(n > 2 ? n / 100 : n) };
+      }
       if (/\b(up|louder)\b/i.test(message)) return { volumeDelta: 0.1 };
       if (/\b(down|quieter|softer)\b/i.test(message)) return { volumeDelta: -0.1 };
       return {};
@@ -462,7 +502,10 @@ function extractArgs(message, intent) {
       if (/\bleft\b/i.test(message)) return { pan: -1.0 };
       if (/\bright\b/i.test(message)) return { pan: 1.0 };
       const numPan = message.match(/pan\s*(?:to\s*)?(-?\d+(?:\.\d+)?)/i);
-      if (numPan) return { pan: parseFloat(numPan[1]) };
+      if (numPan) {
+        const n = parseFloat(numPan[1]);
+        return { pan: Math.max(-1, Math.min(1, Math.abs(n) > 1 ? n / 100 : n)) };
+      }
       return {};
     }
 
@@ -713,6 +756,7 @@ async function handleDirectAction(bridge, matched, message) {
   switch (matched.intent) {
     case 'arm_track': {
       const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
@@ -771,6 +815,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'mute_track': {
       const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
@@ -791,6 +836,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'solo_track': {
       const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
@@ -1006,6 +1052,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_volume': {
       const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
@@ -1034,6 +1081,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_pan': {
       const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }
@@ -1082,6 +1130,20 @@ async function handleDirectAction(bridge, matched, message) {
         matched.actionType,
         baseContext
       );
+    }
+
+    case 'track_status': {
+      const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (!selected.ok || !selected.data) {
+        return buildResponse('Which track? Name it or select it first.', [], 'advice', baseContext);
+      }
+      const tr = selected.data;
+      const yn = (v, yes, no) => (v ? yes : no);
+      return buildResponse(
+        `"${tr.name}" is ${yn(tr.isArmed, 'armed', 'not armed')}, ${yn(tr.isMuted, 'muted', 'not muted')}, ` +
+        `${yn(tr.isSolo || tr.isSoloed, 'soloed', 'not soloed')}, with monitoring ${yn(tr.monitoringOn, 'on', 'off')}.`,
+        [], 'advice', baseContext);
     }
 
     case 'session_info': {
@@ -1504,6 +1566,7 @@ function buildResponse(message, proposedActions, actionType, context) {
 }
 
 module.exports = {
+  isQuestion,
   DEFAULT_FALLBACK_MESSAGE,
   classifyIntent,
   extractArgs,

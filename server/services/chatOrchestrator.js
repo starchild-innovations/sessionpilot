@@ -423,6 +423,12 @@ module.exports = {
       }
     };
 
+    // Belt and braces: anything proposed in reply to a question waits for a click.
+    if (response && aiOrchestrator.isQuestion(message) && Array.isArray(response.proposedActions) && response.proposedActions.length) {
+      response.proposedActions = response.proposedActions.map((a) => ({ ...a, requiresConfirmation: true }));
+      response.requiresConfirmation = true;
+    }
+
     // Default-mode planner/advisor errors (with a key set) are explained once per session.
     const llmErr = typeof planner.takeLastLlmError === 'function' ? planner.takeLastLlmError(sessionId) : null;
     if (llmErr && !agentNotice) {

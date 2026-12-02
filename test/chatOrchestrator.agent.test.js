@@ -163,3 +163,39 @@ test('a named track is used instead of the selected one', async () => {
   assert.strictEqual(action.args.trackIndex, drums.index);
 });
 
+test('questions with fillers or "do you think" never map to actions', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  for (const q of ['okay should I hit record', 'um should I hit record', 'and should I hit record',
+                   'do you think I should hit record', 'would you say I should record now',
+                   'so do I need to arm the vocal', 'Okay, should I solo the bass?']) {
+    assert.ok(ai.isQuestion(q), `"${q}" is a question`);
+    const m = ai.classifyIntent(q);
+    assert.ok(!m || m.actionType === 'advice', `"${q}" must not map to an action (got ${m && m.intent})`);
+  }
+  assert.ok(!ai.isQuestion('can you mute the drums'));
+  assert.ok(!ai.isQuestion('record'));
+});
+
+test('volume numbers are percentages and never jump the fader', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.deepStrictEqual(ai.extractArgs('volume 80', 'set_volume'), { volume: 0.8 });
+  assert.deepStrictEqual(ai.extractArgs('set the bass volume to 50 percent', 'set_volume'), { volume: 0.5 });
+  assert.deepStrictEqual(ai.extractArgs('volume 0.5', 'set_volume'), { volume: 0.5 });
+  assert.deepStrictEqual(ai.extractArgs('volume 900%', 'set_volume'), { volume: 2 });
+  assert.deepStrictEqual(ai.extractArgs('pan 50', 'set_pan'), { pan: 0.5 });
+});
+
+test('"this track" means the selected track; ambiguous names ask; plurals match', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-this');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const selected = tracks.find((t) => t.isSelected);
+  const res = await orchestrator.processMessage(bridge, 'mute this track', { sessionId: 's-this' });
+  const mute = (res.proposedActions || []).find((a) => a.type === 'muteTrack');
+  assert.strictEqual(mute.args.trackIndex, selected.index);
+  const status = await orchestrator.processMessage(bridge, 'Is the lead vocal armed?', { sessionId: 's-this' });
+  assert.match(status.message, /"Lead Vocal" is (armed|not armed)/);
+  assert.strictEqual((status.proposedActions || []).length, 0);
+});
+

@@ -151,9 +151,10 @@ window.SessionPilot.VoiceRouter = (() => {
       return null;
     }
 
-    if (scored.length > 1 && scored[0].score === scored[1].score && selectedTrack) {
-      const selectedMatch = scored.find((entry) => entry.track.id === selectedTrack.id);
+    if (scored.length > 1 && scored[0].score === scored[1].score) {
+      const selectedMatch = selectedTrack && scored.find((entry) => entry.score === scored[0].score && entry.track.id === selectedTrack.id);
       if (selectedMatch) return selectedMatch.track;
+      return null; // "the guitar" with Guitar L and Guitar R: ask instead of guessing
     }
 
     return scored[0].track;
@@ -167,7 +168,19 @@ window.SessionPilot.VoiceRouter = (() => {
       .replace(/\s+/g, ' ')
       .trim();
     if (!phrase) return getSelectedTrack();
-    return resolveTrackReference(phrase) || getSelectedTrack();
+    if (/^(this|that|current|selected|it)$/.test(phrase)) return getSelectedTrack();
+    const singular = phrase.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
+    const scored = getTracks()
+      .map((track) => ({ track, score: scoreTrackMatch(track, singular) }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+    if (scored.length === 0) return getSelectedTrack(); // no track named
+    if (scored.length > 1 && scored[0].score === scored[1].score) {
+      const sel = getSelectedTrack();
+      const tiedSelected = sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
+      return tiedSelected ? tiedSelected.track : null; // several tracks fit: ask
+    }
+    return scored[0].track;
   }
 
   function makePendingAction(actionType, args, label, requiresConfirmation = false) {
@@ -292,10 +305,18 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   // Spoken questions ("should I hit record now?") are for advice, not commands.
-  const QUESTION_RE = /^\s*(how|what|which|why|when|where|should|shall i|is|are|do i|do we|does|did|can i|could i|would it|will it)\b/i;
-  function isQuestion(transcript) {
-    return QUESTION_RE.test(String(transcript || ''));
+  // Same question rule as the server (server/services/aiOrchestrator.js).
+  const LEADING_FILLER_RE = /^(?:(?:ok(?:ay)?|so|um+|uh+|and|hey|well|alright|right|hmm+|like|now)\b[\s,.!-]*)+/i;
+  const QUESTION_START_RE = /^(how|what|which|why|when|where|should|shall i|is|are|am i|have i|has|do i|do we|do you think|does|did|can i|could i|would it|would you say|will it|any reason)\b/i;
+  const QUESTION_ANYWHERE_RE = /\b(do you think|would you say|should i|should we|do i need|is it (a good idea|ok|okay|worth))\b/i;
+  const POLITE_COMMAND_RE = /^(can|could|would|will) you\b/i;
+  function isQuestion(message) {
+    const raw = String(message || '').trim();
+    const text = raw.replace(LEADING_FILLER_RE, '').trim();
+    if (POLITE_COMMAND_RE.test(text) && !QUESTION_ANYWHERE_RE.test(text)) return false;
+    return QUESTION_START_RE.test(text) || QUESTION_ANYWHERE_RE.test(text) || /\?\s*$/.test(raw);
   }
+
 
   async function route(transcript) {
     if (isNoiseTranscript(transcript)) {
@@ -409,7 +430,7 @@ window.SessionPilot.VoiceRouter = (() => {
       }
       if (volume !== undefined) {
         const sel = namedTrackOrSelected(text);
-        if (!sel) return { kind: 'handled', reply: 'Select a track first to adjust volume.' };
+        if (!sel) return { kind: 'handled', reply: 'Which track? Name it or select it first, then try again.' };
         const pct = Math.round(volume * 100);
         return {
           kind: 'execute',
@@ -434,7 +455,7 @@ window.SessionPilot.VoiceRouter = (() => {
       }
       if (pan !== undefined) {
         const sel = namedTrackOrSelected(text);
-        if (!sel) return { kind: 'handled', reply: 'Select a track first to adjust pan.' };
+        if (!sel) return { kind: 'handled', reply: 'Which track? Name it or select it first, then try again.' };
         const panLabel = pan === 0 ? 'center' : pan < 0 ? `${Math.round(Math.abs(pan) * 100)}% left` : `${Math.round(pan * 100)}% right`;
         return {
           kind: 'execute',

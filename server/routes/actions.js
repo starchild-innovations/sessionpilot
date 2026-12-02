@@ -111,9 +111,10 @@ const DIRECT_ACTION_MAP = {
   goToEnd: async (bridge) => bridge.goToEnd(),
   goToMarker: async (bridge, args) => bridge.goToMarker({ name: args.name }),
   setTrackVolume: async (bridge, args) =>
-    bridge.setTrackVolume({ trackId: await resolveTrackId(bridge, args), volume: args.volume }),
+    // REAPER's fader tops out near +12 dB (gain 4); never send more, whatever the caller asks.
+    bridge.setTrackVolume({ trackId: await resolveTrackId(bridge, args), volume: Math.max(0, Math.min(4, Number(args.volume) || 0)) }),
   setTrackPan: async (bridge, args) =>
-    bridge.setTrackPan({ trackId: await resolveTrackId(bridge, args), pan: args.pan }),
+    bridge.setTrackPan({ trackId: await resolveTrackId(bridge, args), pan: Math.max(-1, Math.min(1, Number(args.pan) || 0)) }),
   undo: async (bridge) => bridge.undo(),
   redo: async (bridge) => bridge.redo(),
   getTrackFx: async (bridge, args) =>

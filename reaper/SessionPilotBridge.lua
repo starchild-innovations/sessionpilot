@@ -826,14 +826,16 @@ end
 commands.setTrackVolume = function(args)
   local track = findTrackById(args.trackId)
   if not track then return { ok = false, errors = {"Track not found"} } end
-  reaper.SetMediaTrackInfo_Value(track, "D_VOL", args.volume)
-  return { ok = true, data = { trackId = args.trackId, volume = args.volume } }
+  -- Never above REAPER's +12 dB fader top (gain 4), whatever the caller asks.
+  local volume = math.max(0, math.min(4, tonumber(args.volume) or 1))
+  reaper.SetMediaTrackInfo_Value(track, "D_VOL", volume)
+  return { ok = true, data = { trackId = args.trackId, volume = volume } }
 end
 
 commands.setTrackPan = function(args)
   local track = findTrackById(args.trackId)
   if not track then return { ok = false, errors = {"Track not found"} } end
-  reaper.SetMediaTrackInfo_Value(track, "D_PAN", args.pan)
+  reaper.SetMediaTrackInfo_Value(track, "D_PAN", math.max(-1, math.min(1, tonumber(args.pan) or 0)))
   return { ok = true, data = { trackId = args.trackId, pan = args.pan } }
 end
 
