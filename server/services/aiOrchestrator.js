@@ -48,7 +48,7 @@ const INTENT_PATTERNS = [
     intent: 'toggle_monitoring', actionType: 'safe_action'
   },
   {
-    patterns: [/low\s*(input|level|volume|gain|signal)/i, /quiet/i, /too\s*low/i, /barely\s*hear/i, /weak\s*signal/i, /input.*low/i],
+    patterns: [/low\s*(input|level|volume|gain|signal)/i, /\bquiet\b/i, /too\s*low/i, /barely\s*hear/i, /weak\s*signal/i, /input.*low/i],
     intent: 'diagnose_low_input', workflow: 'diagnoseLowInputIssue', actionType: 'advice'
   },
 
@@ -221,6 +221,7 @@ const INTENT_PATTERNS = [
 
   // Simple track actions
   // Arm/disarm — \barm\b avoids matching inside "disarm"/"unarm"
+  { patterns: [/^\s*(?:please\s+)?(?:select|focus|highlight)\s+(?:the\s+|my\s+|track\b|tracks\b|[a-z0-9])/i], intent: 'select_track', actionType: 'safe_action' },
   { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my)\b/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
   { patterns: [/\bdisarm/i, /\bun-?arm/i, /record[- ]?disable/i], intent: 'disarm_track', actionType: 'safe_action' },
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
@@ -305,8 +306,30 @@ function trackAliases(track) {
   return [...aliases].filter((a) => a.length > 2 && !GENERIC_TRACK_WORDS.has(a));
 }
 
+// "track two", "track to left": speech recognition often writes numbers as
+// words or homophones. Only words right after "track(s)" are read as numbers,
+// and the homophones (to, too, for, won, ate) only before a direction or at the end.
+const TRACK_NUMBER_WORDS = {
+  one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7,
+  eight: 8, ate: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
+  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
+};
+const HOMOPHONE_NUMBERS = new Set(['to', 'too', 'for', 'won', 'ate']);
+function spokenTrackNumbers(text) {
+  return String(text || '').replace(/\b(tracks?)\s+([a-z]+)\b([\s,.!?]+[a-z]+)?/gi, (all, word, num, next) => {
+    const key = num.toLowerCase();
+    const n = TRACK_NUMBER_WORDS[key];
+    if (!n) return all;
+    const after = String(next || '').replace(/[^a-z]/gi, '').toLowerCase();
+    if (HOMOPHONE_NUMBERS.has(key) && after && !/^(left|right|center|centre|up|down|volume|by|please|and|now|hard|all|louder|quieter)$/.test(after)) {
+      return all;
+    }
+    return `${word} ${n}${next || ''}`;
+  });
+}
+
 function messageText(message) {
-  const words = String(message || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const words = spokenTrackNumbers(message).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   // add singular forms: "doubles" -> "double", "drums" stays matchable as "drum" and "drums"
   const extra = words.filter((w) => w.length > 3 && /s$/.test(w) && !/ss$/.test(w)).map((w) => w.slice(0, -1));
   return ' ' + words.join(' ') + ' ' + extra.join(' ') + ' ';
@@ -320,8 +343,10 @@ async function targetTrack(bridge, message) {
   if (/ (this|that|current|selected) track /.test(text)) return bridge.getSelectedTrack();
   const list = await bridge.listTracks();
   if (list && list.ok && Array.isArray(list.data)) {
+    // "mute tracks 3 and 4": one track at a time.
+    if (/ tracks? \d+ (?:and |or )?(?:track )?\d+ /.test(text)) return { ok: true, data: null, multi: true };
     // "mute track 3": REAPER's track number, unless a track is literally named "Track 3".
-    const num = text.match(/ track (\d+) /);
+    const num = text.match(/ tracks? (\d+) /);
     if (num && !list.data.some((tr) => String(tr.name || '').toLowerCase().trim() === `track ${num[1]}`)) {
       const n = parseInt(num[1], 10);
       const byNumber = list.data.find((tr) => tr.index === n - 1);
@@ -352,6 +377,7 @@ async function targetTrack(bridge, message) {
 }
 
 function whichTrackReply(selected) {
+  if (selected.multi) return 'I change one track at a time. Which track first?';
   if (selected.noNumber) {
     return `There is no track ${selected.noNumber}: this session has ${selected.trackCount} track${selected.trackCount === 1 ? '' : 's'}.`;
   }
@@ -509,7 +535,7 @@ function extractArgs(message, intent) {
     }
 
     case 'set_volume': {
-      message = String(message || '').replace(/\btrack\s+\d+\b/gi, 'track'); // "track 3" is a name, not an amount
+      message = spokenTrackNumbers(message).replace(/\btracks?\s+\d+\b/gi, 'track'); // "track 3" is a name, not an amount
       // Parse volume like "volume 80%", "volume to 0.5", "turn up", "louder"
       // "80%", "80 percent" and a bare "volume 80" are percentages; "volume 0.5" is a gain.
       // Never more than 200% (+6 dB) from a chat message.
@@ -539,7 +565,7 @@ function extractArgs(message, intent) {
     }
 
     case 'set_pan': {
-      message = String(message || '').replace(/\btrack\s+\d+\b/gi, 'track'); // "track 2" is a name, not an amount
+      message = spokenTrackNumbers(message).replace(/\btracks?\s+\d+\b/gi, 'track'); // "track 2" is a name, not an amount
       // Parse pan like "pan left", "pan right", "pan center", "pan -0.5", "pan 50% left"
       const pctPanMatch = message.match(/(\d+)\s*%?\s*(left|right)/i);
       if (pctPanMatch) {
@@ -804,7 +830,7 @@ async function handleDirectAction(bridge, matched, message) {
   switch (matched.intent) {
     case 'arm_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
@@ -861,9 +887,29 @@ async function handleDirectAction(bridge, matched, message) {
       );
     }
 
+    case 'select_track': {
+      const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (!selected.ok || !selected.data) {
+        return buildResponse('Which track should I select? Say its name or number.', [], 'advice', baseContext);
+      }
+      const trackName = selected.data.name || 'Track ' + (selected.data.index + 1);
+      return buildResponse(
+        `Selecting "${trackName}".`,
+        [{
+          type: 'selectTrack',
+          args: { trackIndex: selected.data.index },
+          label: `Select "${trackName}"`,
+          requiresConfirmation: false
+        }],
+        matched.actionType,
+        baseContext
+      );
+    }
+
     case 'mute_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
@@ -884,7 +930,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'solo_track': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
@@ -1100,7 +1146,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_volume': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
@@ -1138,7 +1184,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'set_pan': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }
@@ -1191,7 +1237,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'track_status': {
       const selected = await targetTrack(bridge, message);
-      if (selected.ambiguous || selected.unknown || selected.noNumber) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse('Which track? Name it or select it first.', [], 'advice', baseContext);
       }

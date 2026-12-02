@@ -302,3 +302,29 @@ test('"dip", "tame" and "trim ... dB" are volume moves', () => {
   assert.deepStrictEqual(ai.extractArgs('tame the drums', 'set_volume'), { volumeDelta: -0.1 });
 });
 
+test('track numbers as words ("track two", "track to left") and selecting by number', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-words');
+  const bridge = new MockBridge();
+  const act = async (said, type) => {
+    const res = await orchestrator.processMessage(bridge, said, { sessionId: 's-words' });
+    return { res, action: (res.proposedActions || []).find((a) => a.type === type) };
+  };
+  assert.strictEqual((await act('mute track two', 'muteTrack')).action.args.trackIndex, 1);
+  const pan = (await act('pan track one right', 'setTrackPan')).action;
+  assert.strictEqual(pan.args.trackIndex, 0);
+  assert.strictEqual(pan.args.pan, 1);
+  assert.strictEqual((await act('pan track to left', 'setTrackPan')).action.args.trackIndex, 1);
+  assert.strictEqual((await act('mute track to', 'muteTrack')).action.args.trackIndex, 1);
+  const multi = await act('mute tracks 3 and 4', 'muteTrack');
+  assert.ok(!multi.action);
+  assert.match(multi.res.message, /one track at a time/);
+  assert.strictEqual((await act('select track 3', 'selectTrack')).action.args.trackIndex, 2);
+});
+
+test('"make the bass quieter" is a volume change', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.strictEqual(ai.classifyIntent('make the bass quieter').intent, 'set_volume');
+  assert.strictEqual(ai.classifyIntent('the vocal is too quiet').intent, 'diagnose_low_input');
+});
+

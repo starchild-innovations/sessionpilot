@@ -132,10 +132,32 @@ window.SessionPilot.VoiceRouter = (() => {
     return bestScore;
   }
 
+  // "track two", "track to left": speech recognition often writes numbers as
+  // words or homophones. Only words right after "track(s)" are read as numbers,
+  // and the homophones (to, too, for, won, ate) only before a direction or at the end.
+  const TRACK_NUMBER_WORDS = {
+    one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7,
+    eight: 8, ate: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
+    fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
+  };
+  const HOMOPHONE_NUMBERS = new Set(['to', 'too', 'for', 'won', 'ate']);
+  function spokenTrackNumbers(text) {
+    return String(text || '').replace(/\b(tracks?)\s+([a-z]+)\b([\s,.!?]+[a-z]+)?/gi, (all, word, num, next) => {
+      const key = num.toLowerCase();
+      const n = TRACK_NUMBER_WORDS[key];
+      if (!n) return all;
+      const after = String(next || '').replace(/[^a-z]/gi, '').toLowerCase();
+      if (HOMOPHONE_NUMBERS.has(key) && after && !/^(left|right|center|centre|up|down|volume|by|please|and|now|hard|all|louder|quieter)$/.test(after)) {
+        return all;
+      }
+      return `${word} ${n}${next || ''}`;
+    });
+  }
+
   // "track 3": REAPER's track number (indexes are 0-based). Undefined when no
   // number was said, null when there is no such track.
   function trackByNumber(text) {
-    const m = normalizeText(text).match(/\btrack (\d+)\b/);
+    const m = normalizeText(spokenTrackNumbers(text)).match(/\btracks? (\d+)\b/);
     if (!m) return undefined;
     const tracks = getTracks();
     if (tracks.some((tr) => normalizeText(tr.name) === `track ${m[1]}`)) return undefined; // a track named "Track 3"
@@ -145,6 +167,7 @@ window.SessionPilot.VoiceRouter = (() => {
   function resolveTrackReference(targetPhrase) {
     const selectedTrack = getSelectedTrack();
     const normalizedTarget = normalizeText(targetPhrase);
+    if (/\btracks? \d+ (?:and |or )?(?:track )?\d+\b/.test(normalizeText(spokenTrackNumbers(targetPhrase)))) return null;
     const byNumber = trackByNumber(targetPhrase);
     if (byNumber !== undefined) return byNumber;
 
@@ -176,6 +199,7 @@ window.SessionPilot.VoiceRouter = (() => {
   let lastTie = null; // names that tied in the last namedTrackOrSelected call
   function namedTrackOrSelected(text) {
     lastTie = null;
+    if (/\btracks? \d+ (?:and |or )?(?:track )?\d+\b/.test(normalizeText(spokenTrackNumbers(text)))) return null;
     const byNumber = trackByNumber(text);
     if (byNumber !== undefined) return byNumber;
     const phrase = normalizeText(text)
@@ -213,7 +237,7 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   function noTrackReply(text) {
-    const m = normalizeText(text).match(/\btrack (\d+)\b/);
+    const m = normalizeText(spokenTrackNumbers(text)).match(/\btracks? (\d+)\b/);
     if (m && trackByNumber(text) === null) return `There is no track ${m[1]}.`;
     if (lastTie && lastTie.length) return `Which track do you mean: ${lastTie.map((n) => `"${n}"`).join(' or ')}?`;
     const word = unknownTrackName(text);
@@ -319,7 +343,7 @@ window.SessionPilot.VoiceRouter = (() => {
     const resolvedTrack = resolveTrackReference(target);
 
     if (!resolvedTrack) {
-      const num = normalizeText(target).match(/\btrack (\d+)\b/);
+      const num = normalizeText(spokenTrackNumbers(target)).match(/\btracks? (\d+)\b/);
       return {
         kind: 'handled',
         reply: num ? `There is no track ${num[1]}.` : 'Tell me which track you want, or select a track first.'
@@ -370,12 +394,13 @@ window.SessionPilot.VoiceRouter = (() => {
     const text = normalizeText(transcript);
 
     if (/^(select|focus|highlight)\b/.test(text)) {
-      const target = text.replace(/^(select|focus|highlight)\b/, '').replace(/\btrack\b/g, '').trim();
+      const target = text.replace(/^(select|focus|highlight)\b/, '').trim();
       const resolvedTrack = resolveTrackReference(target);
       if (!resolvedTrack) {
+        const num = normalizeText(spokenTrackNumbers(target)).match(/\btracks? (\d+)\b/);
         return {
           kind: 'handled',
-          reply: 'I could not tell which track you meant.'
+          reply: num ? `There is no track ${num[1]}.` : 'I could not tell which track you meant.'
         };
       }
 
@@ -485,7 +510,7 @@ window.SessionPilot.VoiceRouter = (() => {
     if (/\bpan\b/.test(text)) {
       let pan;
       // "pan track 2 left": the 2 is the track, not the amount
-      const pctPanMatch = text.replace(/\btrack \d+\b/g, 'track').match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/);
+      const pctPanMatch = spokenTrackNumbers(text).replace(/\btracks? \d+\b/g, 'track').match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/);
       if (pctPanMatch) {
         const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         pan = pctPanMatch[2] === 'left' ? -val : val;

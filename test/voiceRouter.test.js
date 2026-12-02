@@ -55,3 +55,17 @@ test('a name two tracks share asks which', async () => {
   assert.match(r.reply, /Which track do you mean: "Guitar L" or "Guitar R"\?/);
 });
 
+test('spoken number words and "select track N"', async () => {
+  for (const [said, id] of [['pan track two left', 't2'], ['pan track to left', 't2'], ['mute track three', 't3']]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions[0].args.trackId, id, said);
+  }
+  const sel = await VR.route('select track 3');
+  assert.strictEqual(sel.pending.actions[0].type, 'selectTrack');
+  assert.strictEqual(sel.pending.actions[0].args.trackId, 't3');
+  assert.match((await VR.route('select track 9')).reply, /There is no track 9/);
+  const multi = await VR.route('mute tracks 3 and 4');
+  assert.strictEqual(multi.kind, 'handled');
+});
+
