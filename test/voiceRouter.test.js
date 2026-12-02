@@ -185,3 +185,8 @@ test('spoken: headphones with no cue track hint; moderate move', async () => {
   assert.strictEqual(m.pending.actions[0].args.pan, 0.5);
 });
 
+test('spoken effect requests go to the server, not the fader', async () => {
+  assert.strictEqual((await VR.route('turn down the reverb on the vocal')).kind, 'fallback');
+  assert.strictEqual((await VR.route('turn down the bass')).pending.actions[0].args.trackId, 't2');
+});
+

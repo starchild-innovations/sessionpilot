@@ -475,6 +475,9 @@ function whichTrackReply(selected) {
   if (selected.noNumber) {
     return `There is no track ${selected.noNumber}: this session has ${selected.trackCount} track${selected.trackCount === 1 ? '' : 's'}.`;
   }
+  if (selected.unknown && /\b(?:click|metronome)\b/.test(selected.unknown)) {
+    return "The click is REAPER's metronome, not a track. Change its volume in REAPER's metronome settings (Options > Metronome).";
+  }
   if (selected.unknown && /\b(?:headphones?|cue)\b/.test(selected.unknown)) {
     return 'There is no headphone cue mix track yet. Say "set up a headphone mix" to create one.';
   }
@@ -689,7 +692,6 @@ function extractArgs(message, intent) {
         return { volume: clampVol(n > 2 ? n / 100 : n) };
       }
       if (/\btoo\s+(?:loud|hot)\b/i.test(message)) return { volumeDelta: -0.1 };
-      if (/\btoo\s+(?:quiet|soft)\b/i.test(message)) return { volumeDelta: 0.1 };
       if (/\b(up|louder|raise|boost|increase)\b/i.test(message)) return { volumeDelta: 0.1 };
       if (/\b(down|quieter|softer|dip|tame|attenuate|lower|reduce|decrease)\b/i.test(message)) return { volumeDelta: -0.1 };
       return {};
@@ -1296,6 +1298,15 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'set_volume': {
+      // "lower the reverb on the vocal", "boost the highs": an effect or tone, not the fader
+      const fxWord = (String(message || '').match(/\b(?:reverb|verb|delay|echo|compress(?:ion|or)?|eq|equali[sz]er|highs|lows|low\s+end|top\s+end|treble|mids|pitch|octave|tuning|noise|gain|input|sends?|plugin|plug-in|fx|effects?|saturation|distortion|de-?esser|sibilance|attack|release|threshold|ratio)\b/i) || [])[0];
+      if (fxWord) {
+        // unless a track is named for it ("Reverb Return", "FX Bus")
+        const fxList = await bridge.listTracks();
+        const fxRe = new RegExp(`\\b${fxWord}\\b`, 'i');
+        const namedFor = fxList && fxList.ok && Array.isArray(fxList.data) && fxList.data.some((tr) => fxRe.test(String(tr.name || '')));
+        if (!namedFor) return buildResponse('That sounds like an effect or tone setting, not the track\'s volume. SessionPilot can\'t change plugin settings yet; adjust it in the track\'s FX window. To change the track\'s level, say something like "turn the vocal down".', [], 'advice', baseContext);
+      }
       const selected = await targetTrack(bridge, message);
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {

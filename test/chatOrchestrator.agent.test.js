@@ -258,7 +258,7 @@ test('a name that is not a track is not applied to the selected track', async ()
   for (const msg of ['turn the click up', 'turn the master up 2 dB', 'mute the click']) {
     const res = await orchestrator.processMessage(bridge, msg, { sessionId: 's-unknown' });
     assert.ok(!(res.proposedActions || []).length, `"${msg}" proposes nothing (got ${JSON.stringify(res.proposedActions)})`);
-    assert.match(res.message, /don't see a track called/);
+    assert.match(res.message, /don't see a track called|REAPER's metronome/);
   }
   const ok = await orchestrator.processMessage(bridge, 'turn the volume up', { sessionId: 's-unknown' });
   assert.ok((ok.proposedActions || []).some((a) => a.type === 'setTrackVolume'), 'generic "the volume" still acts on the selected track');
@@ -558,5 +558,33 @@ test('headphone phrasings with a Cue Mix track; existing cue mix; sends; moderat
   assert.match(send.message, /only in your headphones/);
   assert.strictEqual((await first('move the adlibs to the right', 'setTrackPan')).args.pan, 0.5);
   assert.strictEqual((await first('move the adlibs hard right', 'setTrackPan')).args.pan, 1);
+});
+
+test('effect and tone requests never move the fader; the click is the metronome', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-fx');
+  const bridge = new MockBridge();
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-fx' });
+  for (const m of ['lower the reverb on the vocal', 'the vocal reverb is too loud', 'reduce the noise on the vocal',
+                   'reduce the delay on the adlibs', 'lower the compression on the bass', 'lower the vocal pitch',
+                   'boost the highs on the vocal', 'boost the low end on the bass', 'raise the bass an octave',
+                   'raise the input gain on the vocal', 'turn down the reverb on the vocal']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).some((a) => a.type === 'setTrackVolume'), `${m}: ${JSON.stringify(r.proposedActions)}`);
+  }
+  assert.match((await say('lower the reverb on the vocal')).message, /effect or tone setting/);
+  assert.match((await say('the click is too loud')).message, /REAPER's metronome/);
+  // levels still work
+  const lower = ((await say('lower the bass')).proposedActions || []).find((a) => a.type === 'setTrackVolume');
+  assert.strictEqual(lower.args.trackIndex, 1);
+});
+
+test('a track named for an effect is still a track ("Reverb Return")', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-fxname');
+  const bridge = new MockBridge();
+  bridge._tracks.push({ ...bridge._tracks[0], id: 'track_rv', index: 8, name: 'Reverb Return', isSelected: false, volume: 1.0, pan: 0 });
+  const r = await orchestrator.processMessage(bridge, 'turn down the reverb return', { sessionId: 's-fxname' });
+  assert.strictEqual((r.proposedActions || []).find((a) => a.type === 'setTrackVolume').args.trackIndex, 8);
 });
 

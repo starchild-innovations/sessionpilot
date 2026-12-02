@@ -582,6 +582,11 @@ window.SessionPilot.VoiceRouter = (() => {
 
     // --- Volume / Pan controls ---
     if (/\bvolume\b|\blouder\b|\bquieter\b|\bsofter\b|\bturn (up|down)\b|\bfader\b/.test(text)) {
+      // "turn down the reverb on the vocal": an effect, not the fader; the server explains
+      const fxWord = (text.match(/\b(?:reverb|verb|delay|echo|compress(?:ion|or)?|eq|equali[sz]er|highs|lows|low\s+end|top\s+end|treble|mids|pitch|octave|tuning|noise|gain|input|sends?|plugin|plug-in|fx|effects?|saturation|distortion|de-?esser|sibilance|attack|release|threshold|ratio)\b/i) || [])[0];
+      if (fxWord && !getTracks().some((tr) => new RegExp(`\\b${fxWord}\\b`, 'i').test(String(tr.name || '')))) {
+        return { kind: 'fallback' };
+      }
       // A figure ("down 6 dB", "to 80 percent") is read by the server, which
       // understands decibels and asks before a big boost.
       if (/\d/.test(text)) {
