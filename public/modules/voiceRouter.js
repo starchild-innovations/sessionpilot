@@ -145,14 +145,15 @@ window.SessionPilot.VoiceRouter = (() => {
   const HOMOPHONE_NUMBERS = { to: 2, too: 2, for: 4, won: 1, ate: 8 };
   const NUMBER_WORD_ALT = Object.keys(TRACK_NUMBER_WORDS).join('|');
   const TRACK_NUMBER_WORD_RE = new RegExp(`\\b(tracks?)\\s+(${NUMBER_WORD_ALT})\\b(?!\\s+(?:more|of|times?|thing)\\b)`, 'gi');
-  const SECOND_NUMBER_WORD_RE = new RegExp(`\\b(tracks?\\s+\\d+\\s+(?:and|or)\\s+(?:track\\s+)?)(${NUMBER_WORD_ALT})\\b`, 'gi');
+  const SECOND_NUMBER_WORD_RE = new RegExp(`\\b((?:tracks?\\s+\\d+(?:\\s*,|\\s+(?:and|or|to|through|thru))|tracks\\s+\\d+)\\s+(?:track\\s+)?)(${NUMBER_WORD_ALT})\\b`, 'gi');
   const BARE_TRACK_COMMAND_RE = /^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select|focus|highlight|pan|turn(?:\s+(?:up|down))?|bring(?:\s+(?:up|down))?)\s+(?:(?:up|down)\s+)?track\s+)(to|too|for|won|ate)((?:\s+(?:hard|all|the|way|left|right|center|centre|up|down|louder|quieter|please|now))*\s*[.!?]*\s*)$/i;
   function spokenTrackNumbers(text) {
     let s = String(text || '');
     const bare = s.match(BARE_TRACK_COMMAND_RE);
     if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
     // "mute 3", "solo 2": a bare number after a track command is a track number.
-    s = s.replace(/^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\s+)(\d+)(\s*[.!?]*\s*)$/i, '$1track $2$3');
+    s = s.replace(new RegExp(`^(\\s*(?:please\\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\\s+)(\\d+|${NUMBER_WORD_ALT})(\\s*[.!?]*\\s*)$`, 'i'),
+      (all, pre, num, post) => `${pre}track ${/^\d+$/.test(num) ? num : TRACK_NUMBER_WORDS[num.toLowerCase()]}${post}`);
     s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
       (all, word, unit) => `${word} ${20 + TRACK_NUMBER_WORDS[unit.toLowerCase()]}`);
     s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
@@ -175,7 +176,7 @@ window.SessionPilot.VoiceRouter = (() => {
     // speech drops "&" and "+", leaving "tracks 3 4"
     return /\b(?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru)? ?\d+)\b/.test(normalizeText(mapped))
       || /\btracks?\s+\d+\s*(?:,|&|\+|-|–)\s*(?:track\s+)?\d+(?![\d.])(?!\s*(?:db|decibels?|%|percent))/i.test(mapped)
-      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track|everything)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm)\s+all\s*[.!?]*\s*$/i.test(String(text || ''));
+      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|turn|bring|make|pan|select)\s+(?:(?:up|down)\s+)?(?:all|everything)\b/i.test(String(text || ''));
   }
 
   // Why the last lookup found no single track, in words for the reply.

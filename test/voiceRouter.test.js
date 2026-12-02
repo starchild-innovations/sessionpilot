@@ -113,3 +113,15 @@ test('spoken ranges, "mute all" and "mute 3"', async () => {
   assert.strictEqual(m.pending.actions[0].args.trackId, 't3');
 });
 
+test('spoken word-number ranges and "mute three"', async () => {
+  for (const said of ['mute tracks one through three', 'arm tracks one through three', 'mute tracks 2 through four', 'mute tracks one thru three', 'mute tracks one two']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /one track at a time/, said);
+  }
+  const m = await VR.route('mute three');
+  assert.strictEqual(m.pending.actions[0].args.trackId, 't3');
+  const solo = await VR.route('mute track 2 so everything else is clearer');
+  assert.strictEqual(solo.pending.actions[0].args.trackId, 't2');
+});
+

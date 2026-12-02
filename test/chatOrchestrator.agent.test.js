@@ -411,3 +411,31 @@ test('ranges with - & +, "mute all", "mute 3", bare negative volume', async () =
   assert.strictEqual((await say('turn track 2 down -12 dB')).proposedActions.find((a) => a.type === 'setTrackVolume').args.trackIndex, 1);
 });
 
+test('word-number ranges, rename without "to", set ... to -6 dB, "everything" as object only', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r54');
+  const bridge = new MockBridge();
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-r54' });
+  const first = async (m, type) => ((await say(m)).proposedActions || []).find((a) => a.type === type);
+  for (const m of ['mute tracks one through three', 'mute tracks one to three', 'mute tracks 3 4', 'mute tracks one, two', 'turn everything down']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, m);
+    assert.match(r.message, /one track at a time/, m);
+  }
+  assert.strictEqual((await first('mute track 2 so everything else is clearer', 'muteTrack')).args.trackIndex, 1);
+  const q = await first('rename track 2 "to the moon"', 'renameTrack');
+  assert.deepStrictEqual([q.args.trackIndex, q.args.name], [1, 'to the moon']);
+  for (const m of ['rename track 2 bass', 'rename track 2 into bass', 'rename track 2 as bass']) {
+    const a = await first(m, 'renameTrack');
+    assert.deepStrictEqual([a.args.trackIndex, a.args.name], [1, 'bass'], m);
+  }
+  assert.strictEqual(ai.classifyIntent('set track 4 to -6 dB').intent, 'set_volume');
+  assert.strictEqual(ai.classifyIntent('set the lead vocal to -3 dB').intent, 'set_volume');
+  assert.strictEqual(ai.classifyIntent('set track 4 to -6').intent, 'set_volume');
+  assert.ok(Math.abs((await first('set track 4 to -6 dB', 'setTrackVolume')).args.volume - 0.501) < 0.01);
+  assert.match((await say('set track 4 volume to 6')).message, /Did you mean 6% or 6 dB\?/);
+  assert.strictEqual((await first('arm 4', 'armTrack')).args.trackIndex, 3);
+  assert.strictEqual((await first('mute three', 'muteTrack')).args.trackIndex, 2);
+});
+

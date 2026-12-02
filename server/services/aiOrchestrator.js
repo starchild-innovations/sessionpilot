@@ -173,6 +173,7 @@ const INTENT_PATTERNS = [
   {
     patterns: [/\b(turn|set|bring)\s*(up|down)\s*(the\s*)?(volume|level|fader)/i, /\bvolume\b.*\b(up|down|\d)/i, /\b(louder|quieter|softer)\b/i, /\bset\s*(the\s*)?volume\b/i, /\bturn\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i, /\bbring\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i,
       /\b(turn|bring|drop|lower|raise|boost|cut|pull|push)\b.*\b(up|down|\d+(?:\.\d+)?\s*(?:db|decibels?))\b/i,
+      /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+[-+]?\s?\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
       /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
     intent: 'set_volume', actionType: 'safe_action'
   },
@@ -222,12 +223,12 @@ const INTENT_PATTERNS = [
   // Simple track actions
   // Arm/disarm — \barm\b avoids matching inside "disarm"/"unarm"
   { patterns: [/^\s*(?:please\s+)?(?:select|focus|highlight)\s+(?:the\s+|my\s+|track\b|tracks\b|[a-z0-9])/i], intent: 'select_track', actionType: 'safe_action' },
-  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my)\b/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
+  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|\d+\s*$|(?:one|two|three|four|five|six|seven|eight|nine|ten)\s*$)/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
   { patterns: [/\bdisarm/i, /\bun-?arm/i, /record[- ]?disable/i], intent: 'disarm_track', actionType: 'safe_action' },
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
   { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i], intent: 'mute_track', actionType: 'safe_action' },
   { patterns: [/\bsolo\b/i, /\bunsolo\b/i, /\bun-?solo\b/i], intent: 'solo_track', actionType: 'safe_action' },
-  { patterns: [/rename.*track/i, /^\s*(?:please\s+)?rename\s+\S+.*\bto\b\s+\S/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
+  { patterns: [/rename.*track/i, /^\s*(?:please\s+)?rename\s+\S/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
   { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i], intent: 'create_track', actionType: 'safe_action' },
   { patterns: [/duplicate/i, /\bcopy\s+(this|that|the)?\s*track/i], intent: 'duplicate_track', actionType: 'safe_action' },
   { patterns: [/marker/i, /drop\s*(a\s*)?marker/i], intent: 'insert_marker', actionType: 'safe_action' },
@@ -319,14 +320,15 @@ const TRACK_NUMBER_WORDS = {
 const HOMOPHONE_NUMBERS = { to: 2, too: 2, for: 4, won: 1, ate: 8 };
 const NUMBER_WORD_ALT = Object.keys(TRACK_NUMBER_WORDS).join('|');
 const TRACK_NUMBER_WORD_RE = new RegExp(`\\b(tracks?)\\s+(${NUMBER_WORD_ALT})\\b(?!\\s+(?:more|of|times?|thing)\\b)`, 'gi');
-const SECOND_NUMBER_WORD_RE = new RegExp(`\\b(tracks?\\s+\\d+\\s+(?:and|or)\\s+(?:track\\s+)?)(${NUMBER_WORD_ALT})\\b`, 'gi');
+const SECOND_NUMBER_WORD_RE = new RegExp(`\\b((?:tracks?\\s+\\d+(?:\\s*,|\\s+(?:and|or|to|through|thru))|tracks\\s+\\d+)\\s+(?:track\\s+)?)(${NUMBER_WORD_ALT})\\b`, 'gi');
 const BARE_TRACK_COMMAND_RE = /^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select|focus|highlight|pan|turn(?:\s+(?:up|down))?|bring(?:\s+(?:up|down))?)\s+(?:(?:up|down)\s+)?track\s+)(to|too|for|won|ate)((?:\s+(?:hard|all|the|way|left|right|center|centre|up|down|louder|quieter|please|now))*\s*[.!?]*\s*)$/i;
 function spokenTrackNumbers(text) {
   let s = String(text || '');
   const bare = s.match(BARE_TRACK_COMMAND_RE);
   if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
   // "mute 3", "solo 2": a bare number after a track command is a track number.
-  s = s.replace(/^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\s+)(\d+)(\s*[.!?]*\s*)$/i, '$1track $2$3');
+  s = s.replace(new RegExp(`^(\\s*(?:please\\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\\s+)(\\d+|${NUMBER_WORD_ALT})(\\s*[.!?]*\\s*)$`, 'i'),
+    (all, pre, num, post) => `${pre}track ${/^\d+$/.test(num) ? num : TRACK_NUMBER_WORDS[num.toLowerCase()]}${post}`);
   s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
     (all, word, unit) => `${word} ${20 + TRACK_NUMBER_WORDS[unit.toLowerCase()]}`);
   s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
@@ -351,9 +353,9 @@ async function targetTrack(bridge, message) {
   if (list && list.ok && Array.isArray(list.data)) {
     // "mute tracks 3 and 4", "tracks 3 to 5", "track 3, 4": one track at a time.
     // "tracks 1-3", "track 3 & 4", "mute all": also one at a time.
-    if (/ (?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru) \d+) /.test(text)
+    if (/ (?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru)? ?\d+) /.test(text)
       || /\btracks?\s+\d+\s*(?:,|&|\+|-|–)\s*(?:track\s+)?\d+(?![\d.])(?!\s*(?:db|decibels?|%|percent))/i.test(spokenTrackNumbers(message))
-      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track|everything)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm)\s+all\s*[.!?]*\s*$/i.test(String(message || ''))) {
+      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|turn|bring|make|pan|select)\s+(?:(?:up|down)\s+)?(?:all|everything)\b/i.test(String(message || ''))) {
       return { ok: true, data: null, multi: true };
     }
     // "track 3": REAPER's track number (undefined: no number; null: no such track),
@@ -421,6 +423,25 @@ function unknownTrackName(message) {
   return null;
 }
 
+// "rename track 2 to bass", "rename the bass as sub", "rename track 2 "Lead Vox"",
+// "rename track 2 bass": { target, name }. The new name is never the target.
+function parseRename(message) {
+  const text = spokenTrackNumbers(String(message || '')).trim();
+  const m = text.match(/^(?:please\s+)?rename\s+(.*)$/i);
+  if (!m) {
+    const c = text.match(/call\s*(?:it|this|that|the\s*track)\s+["“']?(.+?)["”']?\s*$/i);
+    return { target: '', name: c ? c[1].trim() : '' };
+  }
+  const rest = m[1].trim();
+  const quoted = rest.match(/^(.*?)\s*(?:\b(?:to|as|into)\s*)?["“'](.+?)["”']\s*$/i);
+  if (quoted) return { target: quoted[1].trim(), name: quoted[2].trim() };
+  const numbered = rest.match(/^(?:the\s+)?(tracks?\s+\d+)\s+(?:(?:to|as|into)\s+)?(.+)$/i);
+  if (numbered) return { target: numbered[1], name: numbered[2].trim() };
+  const worded = rest.match(/^(.*?)\s+(?:to|as|into)\s+(.+)$/i);
+  if (worded) return { target: worded[1].trim(), name: worded[2].trim() };
+  return { target: rest, name: '' };
+}
+
 function classifyIntent(message) {
   let workflowMatch = null;
   const question = isQuestion(message);
@@ -480,13 +501,8 @@ function extractArgs(message, intent) {
     }
 
     case 'rename_track': {
-      // Extract the new name from patterns like 'rename track to "X"' or 'call it X'
-      // "to" as a word: "rename the tom track to toms" is not "rename the to..."
-      const quotedMatch = message.match(/(?:rename\b.*?\bto\b|call\s*(?:it|the\s*track))\s*["'](.+?)["']/i);
-      if (quotedMatch) return { name: quotedMatch[1] };
-      const unquotedMatch = message.match(/(?:rename\b.*?\bto\b|call\s*(?:it|the\s*track))\s+(.+)/i);
-      if (unquotedMatch) return { name: unquotedMatch[1].trim() };
-      return {};
+      const { name } = parseRename(message);
+      return name ? { name } : {};
     }
 
     case 'create_track': {
@@ -581,6 +597,7 @@ function extractArgs(message, intent) {
       const numMatch = message.match(/volume\s*(?:to\s*)?(\d+(?:\.\d+)?)/i);
       if (numMatch) {
         const n = parseFloat(numMatch[1]);
+        if (n > 2 && n <= 12) return { askUnit: n }; // "volume 6": 6% or +6 dB?
         return { volume: clampVol(n > 2 ? n / 100 : n) };
       }
       if (/\b(up|louder)\b/i.test(message)) return { volumeDelta: 0.1 };
@@ -976,7 +993,7 @@ async function handleDirectAction(bridge, matched, message) {
     case 'rename_track': {
       // The track is the part between "rename" and "to" ("rename track 2 to
       // bass", "rename the bass to sub"); never the new name.
-      const what = (String(message).match(/^\s*(?:please\s+)?rename\s+(.*?)\s+to\s+\S/i) || [])[1] || '';
+      const what = parseRename(message).target;
       const plain = what.trim().replace(/^(?:the|my)\s+/i, '');
       const selected = !plain || /^(?:(?:this|that|current|selected)\s+)?track$|^(?:it|this|that)$/i.test(plain)
         ? await bridge.getSelectedTrack()
@@ -1191,6 +1208,9 @@ async function handleDirectAction(bridge, matched, message) {
       }
       if (targetVolume === undefined && args.volumeDelta !== undefined) {
         targetVolume = Math.max(0, Math.min(2.0, currentVol + args.volumeDelta));
+      }
+      if (targetVolume === undefined && args.askUnit !== undefined) {
+        return buildResponse(`Did you mean ${args.askUnit}% or ${args.askUnit} dB? Say "${args.askUnit} percent" or "${args.askUnit} dB".`, [], 'advice', baseContext);
       }
       if (targetVolume === undefined) {
         return buildResponse("What volume level? Say something like \"volume 80%\" or \"turn up\".", [], 'advice', baseContext);
