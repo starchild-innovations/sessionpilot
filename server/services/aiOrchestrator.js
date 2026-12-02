@@ -219,7 +219,7 @@ const INTENT_PATTERNS = [
 
   // Simple track actions
   // Arm/disarm — \barm\b avoids matching inside "disarm"/"unarm"
-  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
+  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my)\b/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
   { patterns: [/\bdisarm/i, /\bun-?arm/i, /record[- ]?disable/i], intent: 'disarm_track', actionType: 'safe_action' },
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
   { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i], intent: 'mute_track', actionType: 'safe_action' },
@@ -312,7 +312,10 @@ function messageText(message) {
 
 async function targetTrack(bridge, message) {
   const text = messageText(message);
-  if (/ (this|that|current|selected) track | it /.test(text)) return bridge.getSelectedTrack();
+  // "this/that/current/selected track" always means the selected track. "It" is
+  // only a pronoun ("turn the bass down, it's too loud"): named tracks win, and
+  // with no name the selected track is used anyway.
+  if (/ (this|that|current|selected) track /.test(text)) return bridge.getSelectedTrack();
   const list = await bridge.listTracks();
   if (list && list.ok && Array.isArray(list.data)) {
     const scored = [];
@@ -479,6 +482,12 @@ function extractArgs(message, intent) {
       // "80%", "80 percent" and a bare "volume 80" are percentages; "volume 0.5" is a gain.
       // Never more than 200% (+6 dB) from a chat message.
       const clampVol = (v) => Math.max(0, Math.min(2, v));
+      // "3 dB", "-6 dB", "minus 6 decibels": a level in decibels (0 dB = unity gain).
+      const dbMatch = message.match(/(-|minus\s+)?(\d+(?:\.\d+)?)\s*(?:db|decibels?)\b/i);
+      if (dbMatch) {
+        const db = parseFloat(dbMatch[2]) * (dbMatch[1] ? -1 : 1);
+        return { volume: clampVol(Math.pow(10, db / 20)) };
+      }
       const pctMatch = message.match(/(\d+(?:\.\d+)?)\s*(?:%|percent\b)/i);
       if (pctMatch) return { volume: clampVol(parseFloat(pctMatch[1]) / 100) };
       const numMatch = message.match(/volume\s*(?:to\s*)?(\d+(?:\.\d+)?)/i);

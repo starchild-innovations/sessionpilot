@@ -423,6 +423,11 @@ module.exports = {
       }
     };
 
+    if (response && response.context && response.context.route === 'context_fallback' && aiOrchestrator.isQuestion(message)) {
+      const hint = 'That sounds like a question. I can answer status questions such as "is the vocal armed?"; to change something, say it as a command, or set ANTHROPIC_API_KEY for open questions.';
+      response.message = response.message ? `${hint}\n\n${response.message}` : hint;
+    }
+
     // Belt and braces: anything proposed in reply to a question waits for a click.
     if (response && aiOrchestrator.isQuestion(message) && Array.isArray(response.proposedActions) && response.proposedActions.length) {
       response.proposedActions = response.proposedActions.map((a) => ({ ...a, requiresConfirmation: true }));

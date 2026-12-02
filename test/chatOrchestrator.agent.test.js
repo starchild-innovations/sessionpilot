@@ -199,3 +199,32 @@ test('"this track" means the selected track; ambiguous names ask; plurals match'
   assert.strictEqual((status.proposedActions || []).length, 0);
 });
 
+test('"it" is a pronoun: a named track still wins', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-it');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const drums = tracks.find((t) => /drum/i.test(t.name));
+  const bass = tracks.find((t) => /bass/i.test(t.name));
+  const mute = await orchestrator.processMessage(bridge, "mute the drums, it's too loud", { sessionId: 's-it' });
+  assert.strictEqual((mute.proposedActions || []).find((a) => a.type === 'muteTrack').args.trackIndex, drums.index);
+  const vol = await orchestrator.processMessage(bridge, "turn the bass down, it's too loud", { sessionId: 's-it' });
+  const set = (vol.proposedActions || []).find((a) => /Volume/i.test(a.type));
+  assert.ok(set, 'a volume action is proposed');
+  assert.ok(set.args.trackIndex === bass.index || set.args.trackId === bass.id, 'acts on the bass');
+});
+
+test('decibels are read as decibels', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  assert.ok(near(ai.extractArgs('vocal volume 3 dB', 'set_volume').volume, 1.413));
+  assert.ok(near(ai.extractArgs('set the vocal volume to -6 dB', 'set_volume').volume, 0.501));
+  assert.ok(near(ai.extractArgs('volume minus 6 decibels', 'set_volume').volume, 0.501));
+});
+
+test('"arm the lead vocal" works typed', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.strictEqual(ai.classifyIntent('arm the lead vocal').intent, 'arm_track');
+  assert.strictEqual(ai.classifyIntent('disarm the lead vocal').intent, 'disarm_track');
+});
+

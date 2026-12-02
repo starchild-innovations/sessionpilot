@@ -835,8 +835,9 @@ end
 commands.setTrackPan = function(args)
   local track = findTrackById(args.trackId)
   if not track then return { ok = false, errors = {"Track not found"} } end
-  reaper.SetMediaTrackInfo_Value(track, "D_PAN", math.max(-1, math.min(1, tonumber(args.pan) or 0)))
-  return { ok = true, data = { trackId = args.trackId, pan = args.pan } }
+  local pan = math.max(-1, math.min(1, tonumber(args.pan) or 0))
+  reaper.SetMediaTrackInfo_Value(track, "D_PAN", pan)
+  return { ok = true, data = { trackId = args.trackId, pan = pan } }
 end
 
 commands.listTakes = function(args)
