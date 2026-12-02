@@ -270,7 +270,8 @@ window.SessionPilot.VoiceControl = (() => {
 
     Chat().sendMessage(transcript, {
       source: 'voice',
-      autoExecuteSafeActions: true
+      // A spoken question never runs an action without a click.
+      autoExecuteSafeActions: !routed.question
     }).catch((error) => {
       console.error('Voice command failed:', error);
     });

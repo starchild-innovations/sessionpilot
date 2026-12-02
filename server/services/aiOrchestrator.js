@@ -273,16 +273,45 @@ const INTENT_PATTERNS = [
  */
 // "How should I set up a vocal chain?" asks for advice; it must not run the
 // vocal-setup workflow. Polite commands ("can you set up a vocal track") still do.
-const QUESTION_RE = /^\s*(how|what|which|why|when|should|is it|do i|does)\b/i;
+const QUESTION_RE = /^\s*(how|what|which|why|when|where|should|shall i|is|are|do i|do we|does|did|can i|could i|would it|will it)\b/i;
 function isQuestion(message) {
   return QUESTION_RE.test(String(message || ''));
+}
+
+// The track a message names ("mute the drums"), or else the selected track.
+function trackAliases(track) {
+  const name = String(track.name || '').toLowerCase().trim();
+  const aliases = new Set([name, name.replace(/\btrack\b/g, '').trim(), name.replace(/\s+bus$/, '').trim()]);
+  name.split(/\s+/).filter((w) => w.length > 3).forEach((w) => aliases.add(w));
+  return [...aliases].filter((a) => a.length > 2);
+}
+
+async function targetTrack(bridge, message) {
+  const text = ' ' + String(message || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+  const list = await bridge.listTracks();
+  if (list && list.ok && Array.isArray(list.data)) {
+    let best = null;
+    let bestScore = 0;
+    for (const track of list.data) {
+      const full = String(track.name || '').toLowerCase().trim();
+      for (const alias of trackAliases(track)) {
+        if (text.includes(' ' + alias + ' ')) {
+          const score = alias.length + (alias === full ? 100 : 0);
+          if (score > bestScore) { best = track; bestScore = score; }
+        }
+      }
+    }
+    if (best) return { ok: true, data: best };
+  }
+  return bridge.getSelectedTrack();
 }
 
 function classifyIntent(message) {
   let workflowMatch = null;
   const question = isQuestion(message);
   for (const entry of INTENT_PATTERNS) {
-    if (question && entry.workflow) continue;
+    // A question gets advice only: skip every intent that would change the session.
+    if (question && entry.actionType !== 'advice') continue;
     for (const pattern of entry.patterns) {
       if (pattern.test(message)) {
         workflowMatch = entry;
@@ -683,7 +712,7 @@ async function handleDirectAction(bridge, matched, message) {
 
   switch (matched.intent) {
     case 'arm_track': {
-      const selected = await bridge.getSelectedTrack();
+      const selected = await targetTrack(bridge, message);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
@@ -741,7 +770,7 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'mute_track': {
-      const selected = await bridge.getSelectedTrack();
+      const selected = await targetTrack(bridge, message);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
@@ -761,7 +790,7 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'solo_track': {
-      const selected = await bridge.getSelectedTrack();
+      const selected = await targetTrack(bridge, message);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
@@ -976,7 +1005,7 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'set_volume': {
-      const selected = await bridge.getSelectedTrack();
+      const selected = await targetTrack(bridge, message);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
@@ -1004,7 +1033,7 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'set_pan': {
-      const selected = await bridge.getSelectedTrack();
+      const selected = await targetTrack(bridge, message);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first to adjust its pan.", [], 'advice', baseContext);
       }

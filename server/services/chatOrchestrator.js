@@ -381,7 +381,7 @@ module.exports = {
     if (!response && shouldAugmentWithPlanner(matchedIntent, extractedArgs)) {
       // session_advisor: try LLM advisor, fall back to heuristic
       if (matchedIntent && matchedIntent.intent === 'session_advisor') {
-        const advisorPlan = await planner.planAdvisor({ message, context: contextSnapshot });
+        const advisorPlan = await planner.planAdvisor({ message, context: contextSnapshot, sessionId });
         if (advisorPlan) {
           plannerResponse = await buildPlannerResponse(bridge, advisorPlan);
         }
@@ -389,6 +389,7 @@ module.exports = {
       } else {
         const plan = await planner.plan({
           message,
+          sessionId,
           context: contextSnapshot,
           memory: memorySnapshot
         });
@@ -423,7 +424,7 @@ module.exports = {
     };
 
     // Default-mode planner/advisor errors (with a key set) are explained once per session.
-    const llmErr = typeof planner.takeLastLlmError === 'function' ? planner.takeLastLlmError() : null;
+    const llmErr = typeof planner.takeLastLlmError === 'function' ? planner.takeLastLlmError(sessionId) : null;
     if (llmErr && !agentNotice) {
       const notice = describePlannerFailure(llmErr);
       if (agentNoticeShown.get(sessionId) !== notice) {

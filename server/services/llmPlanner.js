@@ -1,6 +1,7 @@
 const { PLAN_KINDS, validatePlan } = require('./plannerSchema');
 const { CLAUDE_MODEL } = require('./claudeModel');
-let lastLlmError = null;
+// Last Claude error per chat session, so one session's error is not shown in another.
+const lastLlmErrors = new Map();
 const userProfileService = require('./userProfile');
 
 // LLM integration (optional — requires ANTHROPIC_API_KEY env var and @anthropic-ai/sdk)
@@ -283,7 +284,7 @@ Respond with ONLY valid JSON:
 
 Omit workflow/actionType fields when not applicable. Keep message under 200 chars.`;
 
-async function planWithLLM(message, context) {
+async function planWithLLM(message, context, sessionId = 'default') {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || !Anthropic) {
     return null;
@@ -317,7 +318,7 @@ async function planWithLLM(message, context) {
     return finalizePlan(parsed);
   } catch (err) {
     console.error('LLM planner error:', err.message);
-    lastLlmError = err;
+    lastLlmErrors.set(sessionId, err);
     return null;
   }
 }
@@ -342,7 +343,7 @@ function responseText(response) {
     .trim();
 }
 
-async function plan({ message, context, memory }) {
+async function plan({ message, context, memory, sessionId = 'default' }) {
   const mode = (process.env.SESSIONPILOT_PLANNER_MODE || 'heuristic').toLowerCase();
   if (mode === 'off') {
     return null;
@@ -360,7 +361,7 @@ async function plan({ message, context, memory }) {
 
   // LLM fallback — only when heuristics cannot classify and API key is available
   if (mode !== 'heuristic-only') {
-    const llmPlan = await planWithLLM(message, context);
+    const llmPlan = await planWithLLM(message, context, sessionId);
     if (llmPlan) {
       return llmPlan;
     }
@@ -381,7 +382,7 @@ Guidelines:
 
 Respond with ONLY valid JSON: {"kind":"advice","message":"your advice here","confidence":0.85}`;
 
-async function planAdvisor({ message, context }) {
+async function planAdvisor({ message, context, sessionId = 'default' }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || !Anthropic) {
     return null;
@@ -431,15 +432,15 @@ async function planAdvisor({ message, context }) {
     return finalizePlan({ ...parsed, kind: 'advice' });
   } catch (err) {
     console.error('LLM advisor error:', err.message);
-    lastLlmError = err;
+    lastLlmErrors.set(sessionId, err);
     return null;
   }
 }
 
 // The last Claude error from the planner or advisor, for the chat to explain.
-function takeLastLlmError() {
-  const err = lastLlmError;
-  lastLlmError = null;
+function takeLastLlmError(sessionId = 'default') {
+  const err = lastLlmErrors.get(sessionId) || null;
+  lastLlmErrors.delete(sessionId);
   return err;
 }
 

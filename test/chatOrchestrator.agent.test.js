@@ -137,3 +137,29 @@ test('an outage is described as an outage, not as unreachable', async () => {
   const res = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook', { sessionId: 's-529', __agentOverride: overloaded });
   assert.match(res.message, /overloaded or having an outage/);
 });
+
+test('typed questions never map to actions; advice questions still work', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  for (const q of ['How do I mute the drums?', 'Should I arm the vocal track?', 'When should I start recording?',
+                   'How do I undo that?', 'Where should I drop a marker?', 'should I solo the bass?']) {
+    const m = ai.classifyIntent(q);
+    assert.ok(!m || m.actionType === 'advice', `"${q}" must not map to an action (got ${m && m.intent})`);
+  }
+  const diag = ai.classifyIntent("why can't I hear my voice");
+  assert.strictEqual(diag && diag.intent, 'diagnose_monitoring');
+  assert.strictEqual(ai.classifyIntent('do a punch in at bar 5').intent, 'prepare_punch_in');
+});
+
+test('a named track is used instead of the selected one', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-named');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const drums = tracks.find((t) => /drum/i.test(t.name));
+  assert.ok(drums, 'mock session has a drums track');
+  const res = await orchestrator.processMessage(bridge, 'mute the drums', { sessionId: 's-named' });
+  const action = (res.proposedActions || []).find((a) => a.type === 'muteTrack');
+  assert.ok(action, 'a mute action is proposed');
+  assert.strictEqual(action.args.trackIndex, drums.index);
+});
+

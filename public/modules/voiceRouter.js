@@ -280,9 +280,19 @@ window.SessionPilot.VoiceRouter = (() => {
     };
   }
 
+  // Spoken questions ("should I hit record now?") are for advice, not commands.
+  const QUESTION_RE = /^\s*(how|what|which|why|when|where|should|shall i|is|are|do i|do we|does|did|can i|could i|would it|will it)\b/i;
+  function isQuestion(transcript) {
+    return QUESTION_RE.test(String(transcript || ''));
+  }
+
   async function route(transcript) {
     if (isNoiseTranscript(transcript)) {
       return { kind: 'ignore' };
+    }
+
+    if (isQuestion(transcript)) {
+      return { kind: 'fallback', question: true };
     }
 
     const text = normalizeText(transcript);
@@ -623,6 +633,7 @@ window.SessionPilot.VoiceRouter = (() => {
     interpretPendingReply,
     isNoiseTranscript,
     resolveTrackReference,
+    isQuestion,
     route
   };
 })();
