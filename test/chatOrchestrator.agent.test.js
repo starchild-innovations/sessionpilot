@@ -274,3 +274,31 @@ test('"dip" lowers; a big boost is worded as a question', async () => {
   assert.match(up.message, /^Raise "[^"]+" from \d+% to \d+% \(\+6 dB\)\? Click Confirm to apply\./);
 });
 
+test('"track 3" is the third track, and its number is not an amount', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.deepStrictEqual(ai.extractArgs('pan track 2 left', 'set_pan'), { pan: -1 });
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-num');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const third = tracks.find((t) => t.index === 2);
+  const mute = await orchestrator.processMessage(bridge, 'mute track 3', { sessionId: 's-num' });
+  assert.strictEqual((mute.proposedActions || []).find((a) => a.type === 'muteTrack').args.trackIndex, third.index);
+  const pan = await orchestrator.processMessage(bridge, 'pan track 2 left', { sessionId: 's-num' });
+  const pAct = (pan.proposedActions || []).find((a) => a.type === 'setTrackPan');
+  assert.strictEqual(pAct.args.trackIndex, 1);
+  assert.strictEqual(pAct.args.pan, -1);
+  const none = await orchestrator.processMessage(bridge, 'mute track 99', { sessionId: 's-num' });
+  assert.ok(!(none.proposedActions || []).length);
+  assert.match(none.message, /There is no track 99/);
+});
+
+test('"dip", "tame" and "trim ... dB" are volume moves', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  for (const said of ['dip the adlibs 3 dB', 'trim the bass by 2 dB', 'tame the drums']) {
+    assert.strictEqual(ai.classifyIntent(said) && ai.classifyIntent(said).intent, 'set_volume', said);
+  }
+  assert.deepStrictEqual(ai.extractArgs('dip the adlibs 3 dB', 'set_volume'), { volumeDeltaDb: -3 });
+  assert.deepStrictEqual(ai.extractArgs('tame the drums', 'set_volume'), { volumeDelta: -0.1 });
+});
+

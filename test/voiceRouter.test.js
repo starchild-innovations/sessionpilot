@@ -7,7 +7,9 @@ const path = require('path');
 const tracks = [
   { id: 't1', index: 0, name: 'Lead Vocal', volume: 1.0, isSelected: true },
   { id: 't2', index: 1, name: 'Bass', volume: 1.0 },
-  { id: 't3', index: 2, name: 'Drums', volume: 1.0 }
+  { id: 't3', index: 2, name: 'Drums', volume: 1.0 },
+  { id: 't4', index: 3, name: 'Guitar L', volume: 1.0 },
+  { id: 't5', index: 4, name: 'Guitar R', volume: 1.0 }
 ];
 global.window = { SessionPilot: {} };
 const store = { tracks, selectedTrack: tracks[0], session: { tracks } };
@@ -37,3 +39,19 @@ test('spoken pan over 100% is capped', async () => {
   const r = await VR.route('pan the bass 150 percent left');
   assert.strictEqual(r.pending.actions[0].args.pan, -1);
 });
+
+test('spoken "track 2" is the second track; a missing number is named', async () => {
+  const pan = await VR.route('pan track 2 left');
+  assert.strictEqual(pan.pending.actions[0].args.trackId, 't2');
+  assert.strictEqual(pan.pending.actions[0].args.pan, -1);
+  const mute = await VR.route('mute track 3');
+  assert.strictEqual(mute.pending.actions[0].args.trackId, 't3');
+  assert.match((await VR.route('pan track 9 left')).reply, /There is no track 9/);
+});
+
+test('a name two tracks share asks which', async () => {
+  const r = await VR.route('pan the guitar hard left');
+  assert.strictEqual(r.kind, 'handled');
+  assert.match(r.reply, /Which track do you mean: "Guitar L" or "Guitar R"\?/);
+});
+

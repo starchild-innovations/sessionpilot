@@ -132,9 +132,21 @@ window.SessionPilot.VoiceRouter = (() => {
     return bestScore;
   }
 
+  // "track 3": REAPER's track number (indexes are 0-based). Undefined when no
+  // number was said, null when there is no such track.
+  function trackByNumber(text) {
+    const m = normalizeText(text).match(/\btrack (\d+)\b/);
+    if (!m) return undefined;
+    const tracks = getTracks();
+    if (tracks.some((tr) => normalizeText(tr.name) === `track ${m[1]}`)) return undefined; // a track named "Track 3"
+    return tracks.find((tr) => tr.index === parseInt(m[1], 10) - 1) || null;
+  }
+
   function resolveTrackReference(targetPhrase) {
     const selectedTrack = getSelectedTrack();
     const normalizedTarget = normalizeText(targetPhrase);
+    const byNumber = trackByNumber(targetPhrase);
+    if (byNumber !== undefined) return byNumber;
 
     if (!normalizedTarget) return selectedTrack || null;
 
@@ -161,7 +173,11 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   // "pan the bass left" / "bass volume up": the named track, else the selected one.
+  let lastTie = null; // names that tied in the last namedTrackOrSelected call
   function namedTrackOrSelected(text) {
+    lastTie = null;
+    const byNumber = trackByNumber(text);
+    if (byNumber !== undefined) return byNumber;
     const phrase = normalizeText(text)
       .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|track)\b/g, ' ')
       .replace(/[0-9%]+/g, ' ')
@@ -178,7 +194,9 @@ window.SessionPilot.VoiceRouter = (() => {
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const sel = getSelectedTrack();
       const tiedSelected = sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
-      return tiedSelected ? tiedSelected.track : null; // several tracks fit: ask
+      if (tiedSelected) return tiedSelected.track;
+      lastTie = scored.filter((e) => e.score === scored[0].score).map((e) => e.track.name);
+      return null; // several tracks fit: ask
     }
     return scored[0].track;
   }
@@ -195,6 +213,9 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   function noTrackReply(text) {
+    const m = normalizeText(text).match(/\btrack (\d+)\b/);
+    if (m && trackByNumber(text) === null) return `There is no track ${m[1]}.`;
+    if (lastTie && lastTie.length) return `Which track do you mean: ${lastTie.map((n) => `"${n}"`).join(' or ')}?`;
     const word = unknownTrackName(text);
     return word
       ? `I don't see a track called "${word}". Say a track's name, or select one and say "this track".`
@@ -298,9 +319,10 @@ window.SessionPilot.VoiceRouter = (() => {
     const resolvedTrack = resolveTrackReference(target);
 
     if (!resolvedTrack) {
+      const num = normalizeText(target).match(/\btrack (\d+)\b/);
       return {
         kind: 'handled',
-        reply: 'Tell me which track you want, or select a track first.'
+        reply: num ? `There is no track ${num[1]}.` : 'Tell me which track you want, or select a track first.'
       };
     }
 
@@ -462,7 +484,8 @@ window.SessionPilot.VoiceRouter = (() => {
 
     if (/\bpan\b/.test(text)) {
       let pan;
-      const pctPanMatch = text.match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/);
+      // "pan track 2 left": the 2 is the track, not the amount
+      const pctPanMatch = text.replace(/\btrack \d+\b/g, 'track').match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/);
       if (pctPanMatch) {
         const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         pan = pctPanMatch[2] === 'left' ? -val : val;
