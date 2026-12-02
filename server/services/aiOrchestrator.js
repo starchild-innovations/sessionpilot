@@ -55,7 +55,9 @@ const INTENT_PATTERNS = [
   // Headphone / cue mix
   {
     patterns: [/headphone/i, /cue\s*mix/i, /hear\s*(myself|reverb).*while.*record/i, /monitor.*mix/i, /vocal.*reverb.*headphone/i],
-    intent: 'setup_headphone_mix', workflow: 'setupHeadphoneMix', actionType: 'needs_confirmation'
+    intent: 'setup_headphone_mix', workflow: 'setupHeadphoneMix', actionType: 'needs_confirmation',
+    // "mute the cue mix", "headphones louder": a command for that track, not a new cue mix
+    skipIf: (message) => /\b(?:mute|unmute|solo|unsolo|arm|disarm|pan|louder|quieter|softer|turn|bring|volume|level|fader|up|down|db|decibels?|percent|select|rename)\b|%/i.test(message) && !/\b(?:set\s*up|setup|create|build|add|new|make\s+(?:a|me|my)|need|want|can'?t\s+hear|cannot\s+hear|reverb)\b/i.test(message)
   },
 
   // Comp takes
@@ -183,7 +185,8 @@ const INTENT_PATTERNS = [
     intent: 'set_volume', actionType: 'safe_action'
   },
   {
-    patterns: [/\bpan\s*(left|right|center|centre|\d)/i, /\bset\s*(the\s*)?pan\b/i, /\bpan\s*(it|the|this)/i, /\bpan\b.*\b(left|right|center|centre|hard|wide)/i],
+    patterns: [/\bpan\s*(left|right|center|centre|\d)/i, /\bset\s*(the\s*)?pan\b/i, /\bpan\s*(it|the|this)/i, /\bpan\b.*\b(left|right|center|centre|hard|wide)/i,
+      /^\s*(?:please\s+)?(?:nudge|move|shift)\b.*\b(?:left|right)\b/i],
     intent: 'set_pan', actionType: 'safe_action'
   },
 
@@ -371,7 +374,7 @@ const COMMAND_WORDS = new Set(('mute unmute solo unsolo arm disarm select focus 
   'quieter softer to by at percent db decibel decibels it its this that these those please now just can could would will you i me ' +
   'we us want need go quiet loud boost cut lower raise drop push pull dip tame trim attenuate bit little lot more less some ' +
   'slightly again back off on and or the a an my our of in for with so is are too track tracks minus plus also then really very ' +
-  'quick quickly real okay ok hey yeah while when during until notch touch tad smidge hair same thing one').split(' '));
+  'quick quickly real okay ok hey yeah while when during until notch touch tad smidge hair same thing one nudge move shift').split(' '));
 function leftoverNameWords(text) {
   return ordinalTracks(spokenTrackNumbers(text)).toLowerCase()
     .replace(/\btracks? \d+\b/g, ' ')
@@ -462,6 +465,9 @@ function whichTrackReply(selected) {
   if (selected.noNumber) {
     return `There is no track ${selected.noNumber}: this session has ${selected.trackCount} track${selected.trackCount === 1 ? '' : 's'}.`;
   }
+  if (selected.unknown && /\b(?:headphones?|cue)\b/.test(selected.unknown)) {
+    return 'There is no headphone cue mix track yet. Say "set up a headphone mix" to create one.';
+  }
   if (selected.unknown) {
     return `I don't see a track called "${selected.unknown}". Say a track's name, or select one and say "this track".`;
   }
@@ -511,6 +517,7 @@ function classifyIntent(message) {
   for (const entry of INTENT_PATTERNS) {
     // A question gets advice only: skip every intent that would change the session.
     if (question && entry.actionType !== 'advice') continue;
+    if (entry.skipIf && entry.skipIf(message)) continue;
     for (const pattern of entry.patterns) {
       if (pattern.test(message)) {
         workflowMatch = entry;
@@ -679,13 +686,14 @@ function extractArgs(message, intent) {
     case 'set_pan': {
       message = spokenTrackNumbers(message).replace(/\btracks?\s+\d+\b/gi, 'track'); // "track 2" is a name, not an amount
       // Parse pan like "pan left", "pan right", "pan center", "pan -0.5", "pan 50% left"
-      const pctPanMatch = message.match(/(\d+)\s*%?\s*(left|right)/i);
+      const after = message.match(/\b(left|right)\s*(\d+)\s*(?:%|percent)/i); // "left 30%"
+      const pctPanMatch = message.match(/(\d+)\s*%?\s*(left|right)/i) || (after && [after[0], after[2], after[1]]);
       if (pctPanMatch) {
         const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         return { pan: pctPanMatch[2].toLowerCase() === 'left' ? -val : val };
       }
       if (/\bcenter\b|\bcentre\b|\bmiddle\b/i.test(message)) return { pan: 0 };
-      if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit)\b/i.test(message) && /\b(left|right)\b/i.test(message)) {
+      if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit|nudge)\b/i.test(message) && /\b(left|right)\b/i.test(message)) {
         return { panDelta: /\bleft\b/i.test(message) ? -0.2 : 0.2 };
       }
       if (/\bleft\b/i.test(message)) return { pan: -1.0 };

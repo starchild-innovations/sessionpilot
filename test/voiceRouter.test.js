@@ -166,3 +166,14 @@ test('spoken: selected-track phrasings and a slight pan', async () => {
   assert.strictEqual(p.pending.actions[0].args.pan, -0.2);
 });
 
+test('spoken: "turn the headphones down" is not a cue-mix setup; nudge pans', async () => {
+  const r = await VR.route('turn the headphones down');
+  assert.notStrictEqual(r.kind, 'preview');
+  assert.ok(!(r.pending && r.pending.workflow === 'setupHeadphoneMix'));
+  const n = await VR.route('nudge the bass a bit left');
+  assert.strictEqual(n.pending.actions[0].args.trackId, 't2');
+  assert.strictEqual(n.pending.actions[0].args.pan, -0.2);
+  const p = await VR.route('pan the bass slightly left 30 percent');
+  assert.strictEqual(p.pending.actions[0].args.pan, -0.3);
+});
+

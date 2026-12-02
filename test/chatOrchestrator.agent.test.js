@@ -510,3 +510,30 @@ test('"slightly left" is a small move; nicknames typed; "<name> to N percent"', 
   assert.strictEqual((await first('lead vocal to 80 percent', 'setTrackVolume')).args.volume, 0.8);
 });
 
+test('cue mix / headphones commands act on that track; setup only when asked', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-cue');
+  const bridge = new MockBridge();
+  const cue = { ...bridge._tracks[0], id: 'track_cue', index: 8, name: 'Cue Mix', isSelected: false, volume: 1.0, pan: 0 };
+  bridge._tracks.push(cue);
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-cue' });
+  const first = async (m, type) => ((await say(m)).proposedActions || []).find((a) => a.type === type);
+  assert.strictEqual((await first('mute the cue mix', 'muteTrack')).args.trackIndex, 8);
+  assert.strictEqual((await first('headphones louder', 'setTrackVolume')).args.trackIndex, 8);
+  assert.strictEqual((await first('headphones to 50%', 'setTrackVolume')).args.volume, 0.5);
+  assert.strictEqual((await first('turn the headphones down', 'setTrackVolume')).args.trackIndex, 8);
+  assert.strictEqual(ai.classifyIntent('set up a headphone mix').intent, 'setup_headphone_mix');
+  assert.strictEqual(ai.classifyIntent('more reverb in my headphones').intent, 'setup_headphone_mix');
+  bridge._tracks.pop();
+  assert.match((await say('mute the cue mix')).message, /no headphone cue mix track yet/);
+});
+
+test('pan "left 30%" and "nudge ... a bit left"', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.deepStrictEqual(ai.extractArgs('pan the bass slightly left 30%', 'set_pan'), { pan: -0.3 });
+  assert.strictEqual(ai.classifyIntent('nudge the bass a bit left').intent, 'set_pan');
+  assert.deepStrictEqual(ai.extractArgs('nudge the bass left', 'set_pan'), { panDelta: -0.2 });
+  assert.strictEqual(ai.classifyIntent('move the bass a bit to the right').intent, 'set_pan');
+});
+

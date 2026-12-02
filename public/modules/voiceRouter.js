@@ -190,7 +190,7 @@ window.SessionPilot.VoiceRouter = (() => {
     'quieter softer to by at percent db decibel decibels it its this that these those please now just can could would will you i me ' +
     'we us want need go quiet loud boost cut lower raise drop push pull dip tame trim attenuate bit little lot more less some ' +
     'slightly again back off on and or the a an my our of in for with so is are too track tracks minus plus also then really very ' +
-    'quick quickly real okay ok hey yeah while when during until notch touch tad smidge hair same thing one').split(' '));
+    'quick quickly real okay ok hey yeah while when during until notch touch tad smidge hair same thing one nudge move shift').split(' '));
   function leftoverNameWords(text) {
     return ordinalTracks(spokenTrackNumbers(text)).toLowerCase()
       .replace(/\btracks? \d+\b/g, ' ')
@@ -287,7 +287,7 @@ window.SessionPilot.VoiceRouter = (() => {
     if (byNumber === null) { lastProblem = `There is no track ${numberSaid(text)}.`; return null; }
     const phrase = normalizeText(spokenTrackNumbers(text))
       .replace(/\btracks? \d+\b/g, ' ')
-      .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|tracks?)\b/g, ' ')
+      .replace(/\b(pan|nudge|move|shift|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|tracks?)\b/g, ' ')
       .replace(/[0-9%]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
@@ -601,16 +601,18 @@ window.SessionPilot.VoiceRouter = (() => {
       }
     }
 
-    if (/\bpan\b/.test(text)) {
+    if (/\bpan\b/.test(text) || (/^(?:please )?(?:nudge|move|shift)\b/.test(text) && /\b(left|right)\b/.test(text))) {
       let pan;
       // "pan track 2 left": the 2 is the track, not the amount
-      const pctPanMatch = spokenTrackNumbers(text).replace(/\btracks? \d+\b/g, 'track').match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/);
+      const panText = spokenTrackNumbers(text).replace(/\btracks? \d+\b/g, 'track');
+      const after = panText.match(/\b(left|right)\s*(\d+)\s*(?:%|percent)/); // "left 30 percent"
+      const pctPanMatch = panText.match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/) || (after && [after[0], after[2], after[1]]);
       if (pctPanMatch) {
         const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         pan = pctPanMatch[2] === 'left' ? -val : val;
       } else if (/\bcenter\b|\bcentre\b|\bmiddle\b/.test(text)) {
         pan = 0;
-      } else if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit)\b/i.test(text) && /\b(left|right)\b/.test(text)) {
+      } else if (/\b(?:slightly|a\s+(?:little|bit|touch|tad|hair)|little|a\s+little\s+bit|nudge)\b/i.test(text) && /\b(left|right)\b/.test(text)) {
         pan = 'slight'; // a small move from where the track is now
       } else if (/\bleft\b/.test(text)) {
         pan = -1.0;
@@ -775,7 +777,8 @@ window.SessionPilot.VoiceRouter = (() => {
       return previewWorkflow('preflightCheck', {}, 'Running a pre-flight check.');
     }
 
-    if (/\b(cue mix|headphone mix|headphones)\b/.test(text)) {
+    // "turn the headphones down" is a command for that track; only a setup request builds a cue mix
+    if (/\b(cue mix|headphone mix|headphones)\b/.test(text) && !(/\b(?:mute|unmute|solo|unsolo|arm|disarm|pan|louder|quieter|softer|turn|bring|volume|level|fader|up|down|db|decibels?|percent|select|rename)\b|%/i.test(text) && !/\b(?:set\s*up|setup|create|build|add|new|make\s+(?:a|me|my)|need|want|can'?t\s+hear|cannot\s+hear|reverb)\b/i.test(text))) {
       return previewWorkflow('setupHeadphoneMix', {}, 'Previewing a headphone cue mix.');
     }
 
