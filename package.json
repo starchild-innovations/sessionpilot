@@ -2,6 +2,12 @@
   "name": "sessionpilot-reaper",
   "version": "0.1.0",
   "description": "AI Recording Engineer Assistant for REAPER DAW",
+  "license": "MIT",
+  "author": "Starchild Innovations LLC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starchild-innovations/sessionpilot.git"
+  },
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
