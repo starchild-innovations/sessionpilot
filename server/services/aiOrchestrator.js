@@ -173,7 +173,9 @@ const INTENT_PATTERNS = [
   {
     patterns: [/\b(turn|set|bring)\s*(up|down)\s*(the\s*)?(volume|level|fader)/i, /\bvolume\b.*\b(up|down|\d)/i, /\b(louder|quieter|softer)\b/i, /\bset\s*(the\s*)?volume\b/i, /\bturn\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i, /\bbring\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i,
       /\b(turn|bring|drop|lower|raise|boost|cut|pull|push)\b.*\b(up|down|\d+(?:\.\d+)?\s*(?:db|decibels?))\b/i,
-      /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+[-+]?\s?\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
+      /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+[-+]?\s?\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i,
+      /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+(?:-|minus\s+)/i,
+      /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:to|at)\s+\d+(?:\.\d+)?\s*$/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
       /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
     intent: 'set_volume', actionType: 'safe_action'
   },
@@ -223,7 +225,7 @@ const INTENT_PATTERNS = [
   // Simple track actions
   // Arm/disarm — \barm\b avoids matching inside "disarm"/"unarm"
   { patterns: [/^\s*(?:please\s+)?(?:select|focus|highlight)\s+(?:the\s+|my\s+|track\b|tracks\b|[a-z0-9])/i], intent: 'select_track', actionType: 'safe_action' },
-  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|\d+\s*$|(?:one|two|three|four|five|six|seven|eight|nine|ten)\s*$)/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
+  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|tracks?\b|\d+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
   { patterns: [/\bdisarm/i, /\bun-?arm/i, /record[- ]?disable/i], intent: 'disarm_track', actionType: 'safe_action' },
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
   { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i], intent: 'mute_track', actionType: 'safe_action' },
@@ -327,6 +329,10 @@ function spokenTrackNumbers(text) {
   const bare = s.match(BARE_TRACK_COMMAND_RE);
   if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
   // "mute 3", "solo 2": a bare number after a track command is a track number.
+  // "mute 2 and 3", "solo two through four", "mute 2-4": several tracks, written
+  // as "tracks 2 and 3" so the one-at-a-time check sees them.
+  s = s.replace(new RegExp(`^(\\s*(?:please\\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\\s+)(\\d+|${NUMBER_WORD_ALT})(?:\\s*(?:,|&|\\+|-|–)\\s*|\\s+(?:and|or|to|through|thru)\\s+|\\s+)(\\d+|${NUMBER_WORD_ALT})(\\s*[.!?]*\\s*)$`, 'i'),
+    (all, pre, a, b, post) => `${pre}tracks ${/^\d+$/.test(a) ? a : TRACK_NUMBER_WORDS[a.toLowerCase()]} and ${/^\d+$/.test(b) ? b : TRACK_NUMBER_WORDS[b.toLowerCase()]}${post}`);
   s = s.replace(new RegExp(`^(\\s*(?:please\\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\\s+)(\\d+|${NUMBER_WORD_ALT})(\\s*[.!?]*\\s*)$`, 'i'),
     (all, pre, num, post) => `${pre}track ${/^\d+$/.test(num) ? num : TRACK_NUMBER_WORDS[num.toLowerCase()]}${post}`);
   s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
@@ -355,7 +361,7 @@ async function targetTrack(bridge, message) {
     // "tracks 1-3", "track 3 & 4", "mute all": also one at a time.
     if (/ (?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru)? ?\d+) /.test(text)
       || /\btracks?\s+\d+\s*(?:,|&|\+|-|–)\s*(?:track\s+)?\d+(?![\d.])(?!\s*(?:db|decibels?|%|percent))/i.test(spokenTrackNumbers(message))
-      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|turn|bring|make|pan|select)\s+(?:(?:up|down)\s+)?(?:all|everything)\b/i.test(String(message || ''))) {
+      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track)\b|\b(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm)\s+(?:(?:everything|all)\s+(?:else|except|but)|all\s+the\s+others)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|turn|bring|make|pan|select)\s+(?:(?:up|down)\s+)?(?:all|everything)\b/i.test(String(message || ''))) {
       return { ok: true, data: null, multi: true };
     }
     // "track 3": REAPER's track number (undefined: no number; null: no such track),
@@ -436,7 +442,10 @@ function parseRename(message) {
   const quoted = rest.match(/^(.*?)\s*(?:\b(?:to|as|into)\s*)?["“'](.+?)["”']\s*$/i);
   if (quoted) return { target: quoted[1].trim(), name: quoted[2].trim() };
   const numbered = rest.match(/^(?:the\s+)?(tracks?\s+\d+)\s+(?:(?:to|as|into)\s+)?(.+)$/i);
-  if (numbered) return { target: numbered[1], name: numbered[2].trim() };
+  if (numbered) {
+    const nm = numbered[2].trim();
+    return { target: numbered[1], name: /^(?:to|as|into)$/i.test(nm) ? '' : nm }; // "rename track 2 to": no name yet
+  }
   const worded = rest.match(/^(.*?)\s+(?:to|as|into)\s+(.+)$/i);
   if (worded) return { target: worded[1].trim(), name: worded[2].trim() };
   return { target: rest, name: '' };
@@ -574,6 +583,7 @@ function extractArgs(message, intent) {
 
     case 'set_volume': {
       message = spokenTrackNumbers(message).replace(/\btracks?\s+\d+\b/gi, 'track'); // "track 3" is a name, not an amount
+      message = message.replace(new RegExp(`\\bminus\\s+(${NUMBER_WORD_ALT})\\b`, 'gi'), (all, w) => `-${TRACK_NUMBER_WORDS[w.toLowerCase()]}`);
       // Parse volume like "volume 80%", "volume to 0.5", "turn up", "louder"
       // "80%", "80 percent" and a bare "volume 80" are percentages; "volume 0.5" is a gain.
       // Never more than 200% (+6 dB) from a chat message.
@@ -598,6 +608,13 @@ function extractArgs(message, intent) {
       if (numMatch) {
         const n = parseFloat(numMatch[1]);
         if (n > 2 && n <= 12) return { askUnit: n }; // "volume 6": 6% or +6 dB?
+        return { volume: clampVol(n > 2 ? n / 100 : n) };
+      }
+      // "set track 2 to 6", "set the bass to 80": the same reading as "volume N"
+      const toMatch = message.match(/^\s*(?:please\s+)?set\b.*\b(?:to|at)\s+(\d+(?:\.\d+)?)\s*$/i);
+      if (toMatch) {
+        const n = parseFloat(toMatch[1]);
+        if (n > 2 && n <= 12) return { askUnit: n };
         return { volume: clampVol(n > 2 ? n / 100 : n) };
       }
       if (/\b(up|louder)\b/i.test(message)) return { volumeDelta: 0.1 };

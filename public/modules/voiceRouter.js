@@ -152,6 +152,10 @@ window.SessionPilot.VoiceRouter = (() => {
     const bare = s.match(BARE_TRACK_COMMAND_RE);
     if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
     // "mute 3", "solo 2": a bare number after a track command is a track number.
+    // "mute 2 and 3", "solo two through four", "mute 2-4": several tracks, written
+    // as "tracks 2 and 3" so the one-at-a-time check sees them.
+    s = s.replace(new RegExp(`^(\\s*(?:please\\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\\s+)(\\d+|${NUMBER_WORD_ALT})(?:\\s*(?:,|&|\\+|-|–)\\s*|\\s+(?:and|or|to|through|thru)\\s+|\\s+)(\\d+|${NUMBER_WORD_ALT})(\\s*[.!?]*\\s*)$`, 'i'),
+      (all, pre, a, b, post) => `${pre}tracks ${/^\d+$/.test(a) ? a : TRACK_NUMBER_WORDS[a.toLowerCase()]} and ${/^\d+$/.test(b) ? b : TRACK_NUMBER_WORDS[b.toLowerCase()]}${post}`);
     s = s.replace(new RegExp(`^(\\s*(?:please\\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select)\\s+)(\\d+|${NUMBER_WORD_ALT})(\\s*[.!?]*\\s*)$`, 'i'),
       (all, pre, num, post) => `${pre}track ${/^\d+$/.test(num) ? num : TRACK_NUMBER_WORDS[num.toLowerCase()]}${post}`);
     s = s.replace(/\b(tracks?)\s+twenty[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
@@ -176,7 +180,7 @@ window.SessionPilot.VoiceRouter = (() => {
     // speech drops "&" and "+", leaving "tracks 3 4"
     return /\b(?:tracks? \d+ (?:and|or) (?:track )?\d+|tracks \d+ (?:to|through|thru)? ?\d+)\b/.test(normalizeText(mapped))
       || /\btracks?\s+\d+\s*(?:,|&|\+|-|–)\s*(?:track\s+)?\d+(?![\d.])(?!\s*(?:db|decibels?|%|percent))/i.test(mapped)
-      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|turn|bring|make|pan|select)\s+(?:(?:up|down)\s+)?(?:all|everything)\b/i.test(String(text || ''));
+      || /\b(?:all\s+(?:the\s+)?tracks|every\s+track)\b|\b(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm)\s+(?:(?:everything|all)\s+(?:else|except|but)|all\s+the\s+others)\b|^\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|turn|bring|make|pan|select)\s+(?:(?:up|down)\s+)?(?:all|everything)\b/i.test(String(text || ''));
   }
 
   // Why the last lookup found no single track, in words for the reply.
@@ -220,11 +224,12 @@ window.SessionPilot.VoiceRouter = (() => {
       return selectedTrack || null;
     }
 
-    // Score names on the words other than "track N".
+    // Score names on the words other than "track N"; plurals also match ("the guitars").
     const nameWords = normalizedTarget.replace(/\btracks? \d+\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const singularWords = nameWords.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
     const scored = nameWords
       ? getTracks()
-        .map((track) => ({ track, score: scoreTrackMatch(track, nameWords) }))
+        .map((track) => ({ track, score: Math.max(scoreTrackMatch(track, nameWords), scoreTrackMatch(track, singularWords)) }))
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score)
       : [];
@@ -342,13 +347,19 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   function extractRename(text) {
-    const quoted = text.match(/rename(?: the)? (.+?) to ["'](.+?)["']/i);
-    if (quoted) return { target: quoted[1], name: quoted[2] };
-
-    const raw = text.match(/rename(?: the)? (.+?) to (.+)$/i);
-    if (raw) return { target: raw[1].trim(), name: raw[2].trim() };
-
-    return null;
+    const m = spokenTrackNumbers(String(text || '')).trim().match(/^(?:please\s+)?rename\s+(.*)$/i);
+    if (!m) return null;
+    const rest = m[1].trim();
+    const quoted = rest.match(/^(.*?)\s*(?:\b(?:to|as|into)\s*)?["“'](.+?)["”']\s*$/i);
+    if (quoted) return { target: quoted[1].trim(), name: quoted[2].trim() };
+    const numbered = rest.match(/^(?:the\s+)?(tracks?\s+\d+)\s+(?:(?:to|as|into)\s+)?(.+)$/i);
+    if (numbered) {
+      const nm = numbered[2].trim();
+      return { target: numbered[1], name: /^(?:to|as|into)$/i.test(nm) ? '' : nm }; // "rename track 2 to": no name yet
+    }
+    const worded = rest.match(/^(.*?)\s+(?:to|as|into)\s+(.+)$/i);
+    if (worded) return { target: worded[1].trim(), name: worded[2].trim() };
+    return { target: rest, name: '' };
   }
 
   function extractBarRange(text) {
@@ -377,7 +388,7 @@ window.SessionPilot.VoiceRouter = (() => {
     if (!resolvedTrack) {
       return {
         kind: 'handled',
-        reply: lastProblem || 'Tell me which track you want, or select a track first.'
+        reply: lastProblem || "I couldn't tell which track you meant. Say its name or number."
       };
     }
 

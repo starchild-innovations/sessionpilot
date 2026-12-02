@@ -125,3 +125,16 @@ test('spoken word-number ranges and "mute three"', async () => {
   assert.strictEqual(solo.pending.actions[0].args.trackId, 't2');
 });
 
+test('spoken bare ranges, plural names, rename without "to"', async () => {
+  for (const said of ['mute two and three', 'mute 2 and 3', 'solo the vocals and mute everything else']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /one track at a time/, said);
+  }
+  assert.match((await VR.route('mute the guitars')).reply, /Which track do you mean: "Guitar L" or "Guitar R"\?/);
+  const ren = await VR.route('rename track two bass');
+  assert.strictEqual(ren.pending.actions[0].type, 'renameTrack');
+  assert.strictEqual(ren.pending.actions[0].args.trackId, 't2');
+  assert.strictEqual(ren.pending.actions[0].args.name, 'bass');
+});
+

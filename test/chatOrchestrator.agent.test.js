@@ -439,3 +439,28 @@ test('word-number ranges, rename without "to", set ... to -6 dB, "everything" as
   assert.strictEqual((await first('mute three', 'muteTrack')).args.trackIndex, 2);
 });
 
+test('bare-number ranges, "everything else", rename with no name, set ... to N', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r55');
+  const bridge = new MockBridge();
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-r55' });
+  const first = async (m, type) => ((await say(m)).proposedActions || []).find((a) => a.type === type);
+  for (const m of ['mute 2 and 3', 'mute 2, 3', 'mute 2 3', 'mute 2-4', 'mute 2 to 4', 'mute 2 through 4', 'mute 2 & 3',
+                   'mute 2 + 3', 'mute two and three', 'please mute two and three', 'solo 2 and 3', 'unmute 2 and 3',
+                   'arm tracks 1 and 2', 'arm 1 and 2', 'solo the vocals and mute everything else']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, `${m}: ${JSON.stringify(r.proposedActions)}`);
+    assert.match(r.message, /one track at a time/, m);
+  }
+  assert.strictEqual((await first('mute 2', 'muteTrack')).args.trackIndex, 1);
+  const noName = await say('rename track 2 to');
+  assert.ok(!(noName.proposedActions || []).length);
+  assert.match(noName.message, /What do you want to call it/);
+  assert.match((await say('set track 2 to 6')).message, /Did you mean 6% or 6 dB\?/);
+  assert.ok(Math.abs((await first('set track two to minus six', 'setTrackVolume')).args.volume - 0.501) < 0.01);
+  assert.ok(Math.abs((await first('set adlibs to -10', 'setTrackVolume')).args.volume - 0.316) < 0.01);
+  assert.strictEqual((await first('set track 2 to 80', 'setTrackVolume')).args.volume, 0.8);
+  assert.notStrictEqual((ai.classifyIntent('set the tempo to 120') || {}).intent, 'set_volume');
+});
+
