@@ -24,6 +24,10 @@ const app = express();
 const server = http.createServer(app);
 
 // Middleware
+// Right host only, and no state changes from other sites (SessionPilot has no login).
+const { createLocalGuard } = require('./middleware/localGuard');
+const allowedHosts = (process.env.ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean);
+app.use(createLocalGuard({ allowedHosts }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 

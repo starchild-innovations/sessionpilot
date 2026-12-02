@@ -148,6 +148,7 @@ npm test
 | `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default): built-in planners first, then Claude for messages they cannot place. `heuristic-only`: built-in planners only, no LLM in Default mode. `off`: no planners at all, only direct commands and workflows. AI Engineer mode always uses Claude when a key is set; switch back to Default mode to keep requests local. |
 | `PORT` | `3000` | Server port |
 | `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; `0.0.0.0` lets other machines on your network in, and SessionPilot has no login. |
+| `ALLOWED_HOSTS` | none | Extra host names SessionPilot answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
 
 ## Connecting to REAPER
 

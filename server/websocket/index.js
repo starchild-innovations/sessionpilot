@@ -9,7 +9,13 @@ module.exports = function setupWebSocket(server, bridge) {
   // Browsers let any website open a WebSocket to localhost, so only accept
   // connections from SessionPilot's own page. Clients without an Origin header
   // (not browsers) are allowed.
+  const { hostName } = require('../middleware/localGuard');
+  const allowedHosts = new Set(['localhost', '127.0.0.1', '[::1]',
+    ...(process.env.ALLOWED_HOSTS || '').split(',').map(s => hostName(s)).filter(Boolean)]);
+
   function sameOrigin({ origin, req }) {
+    // Refuse other host names first (DNS rebinding).
+    if (!allowedHosts.has(hostName(req.headers.host))) return false;
     if (!origin) return true;
     try {
       return new URL(origin).host === req.headers.host;
