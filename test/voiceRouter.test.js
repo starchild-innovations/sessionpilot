@@ -138,3 +138,20 @@ test('spoken bare ranges, plural names, rename without "to"', async () => {
   assert.strictEqual(ren.pending.actions[0].args.name, 'bass');
 });
 
+test('spoken: unknown names, two names, negation', async () => {
+  for (const said of ['turn up kick', 'pan kick left', 'mute kick']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /don't see a track called "kick"/, said);
+  }
+  for (const said of ['solo bass and drums', 'mute bass and drums']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /one track at a time/, said);
+  }
+  assert.strictEqual((await VR.route("don't mute the bass")).kind, 'handled');
+  assert.strictEqual((await VR.route('turn it up')).kind, 'fallback');
+  assert.strictEqual((await VR.route('turn up the volume')).pending.actions[0].args.trackId, 't1');
+  assert.strictEqual((await VR.route('mute second track')).pending.actions[0].args.trackId, 't2');
+});
+

@@ -38,6 +38,14 @@ app.use(require('./routes/session')(bridge));
 app.use(require('./routes/chat')(bridge));
 app.use(require('./routes/actions')(bridge));
 
+// A body that is not valid JSON gets a JSON 400, not an HTML page with a stack trace.
+app.use((err, req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ ok: false, error: 'The request body is not valid JSON.' });
+  }
+  return next(err);
+});
+
 // WebSocket
 const { broadcast } = require('./websocket')(server, bridge);
 

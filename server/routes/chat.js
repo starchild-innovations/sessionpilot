@@ -43,7 +43,7 @@ module.exports = function createChatRoutes(bridge) {
     try {
       const { message } = req.body;
       if (!message || typeof message !== 'string') {
-        return res.json({ ok: false, error: 'Message is required and must be a string' });
+        return res.status(400).json({ ok: false, error: 'Message is required and must be a string' });
       }
       const sessionId = getOrCreateSessionId(req, res);
       const result = await orchestrator.processMessage(bridge, message, {

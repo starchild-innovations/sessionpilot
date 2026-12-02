@@ -464,3 +464,34 @@ test('bare-number ranges, "everything else", rename with no name, set ... to N',
   assert.notStrictEqual((ai.classifyIntent('set the tempo to 120') || {}).intent, 'set_volume');
 });
 
+test('unknown names never fall back to the selected track; ordinals; two names; plurals; negation', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r56');
+  const bridge = new MockBridge();
+  const say = (m) => orchestrator.processMessage(bridge, m, { sessionId: 's-r56' });
+  const first = async (m, type) => ((await say(m)).proposedActions || []).find((a) => a.type === type);
+  for (const m of ['mute kick', 'mute keys', 'mute kick drum', 'solo snare', 'turn up kick', 'pan kick left']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, `${m}: ${JSON.stringify(r.proposedActions)}`);
+    assert.match(r.message, /don't see a track called/, m);
+  }
+  assert.strictEqual((await first('mute second track', 'muteTrack')).args.trackIndex, 1);
+  assert.strictEqual((await first('mute the 3rd track', 'muteTrack')).args.trackIndex, 2);
+  for (const m of ['solo bass and drums', 'mute adlibs and doubles', 'disarm all']) {
+    const r = await say(m);
+    assert.ok(!(r.proposedActions || []).length, m);
+    assert.match(r.message, /one track at a time/, m);
+  }
+  const vocals = await say('mute the vocals');
+  assert.ok(!(vocals.proposedActions || []).length);
+  assert.match(vocals.message, /Which track do you mean/);
+  assert.ok(!((await say("don't mute the bass")).proposedActions || []).length);
+  // still fine
+  assert.strictEqual((await first('mute it', 'muteTrack')).args.trackIndex, 4);
+  assert.strictEqual((await first('turn it up a little', 'setTrackVolume')).args.trackIndex, 4);
+  assert.strictEqual((await first('mute the drums', 'muteTrack')).args.trackIndex, 0);
+  assert.strictEqual((await first('set bass to 50', 'setTrackVolume')).args.volume, 0.5);
+  assert.ok((await first('bass down 3 db', 'setTrackVolume')).args.volume < 0.75);
+  assert.strictEqual((await first('arm the lead vocal for recording', 'armTrack')).args.trackIndex, 4);
+});
+

@@ -168,11 +168,36 @@ window.SessionPilot.VoiceRouter = (() => {
   // "track 3": REAPER's track number (indexes are 0-based). Undefined when no
   // number was said, null when there is no such track.
   function trackByNumber(text) {
-    const m = normalizeText(spokenTrackNumbers(text)).match(/\btracks? (\d+)\b/);
+    const m = normalizeText(ordinalTracks(spokenTrackNumbers(text))).match(/\btracks? (\d+)\b/);
     if (!m) return undefined;
     const tracks = getTracks();
     if (tracks.some((tr) => normalizeText(tr.name) === `track ${m[1]}`)) return undefined; // a track named "Track 3"
     return tracks.find((tr) => tr.index === parseInt(m[1], 10) - 1) || null;
+  }
+
+  // "the second track", "2nd track": track numbers too.
+  const ORDINAL_TRACKS = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
+    '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, '5th': 5, '6th': 6, '7th': 7, '8th': 8, '9th': 9, '10th': 10 };
+  function ordinalTracks(text) {
+    return String(text || '').replace(/\b(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|[4-9]th|10th)\s+track\b/gi,
+      (all, o) => `track ${ORDINAL_TRACKS[o.toLowerCase()]}`);
+  }
+
+  // Words that are part of a command, not a track's name. What is left after
+  // removing them ("mute kick" -> "kick") is a name the user said.
+  const COMMAND_WORDS = new Set(('mute unmute solo unsolo arm disarm select focus highlight pan turn bring set make rename record recording ' +
+    'enable disable monitor monitoring volume level levels fader gain up down left right center centre middle hard all way louder ' +
+    'quieter softer to by at percent db decibel decibels it its this that these those please now just can could would will you i me ' +
+    'we us want need go quiet loud boost cut lower raise drop push pull dip tame trim attenuate bit little lot more less some ' +
+    'slightly again back off on and or the a an my our of in for with so is are too track tracks minus plus also then really very ' +
+    'quick quickly real okay ok hey yeah while when during until notch touch tad smidge hair same thing one').split(' '));
+  function leftoverNameWords(text) {
+    return ordinalTracks(spokenTrackNumbers(text)).toLowerCase()
+      .replace(/\btracks? \d+\b/g, ' ')
+      .replace(/[^a-z\s']+/g, ' ')
+      .split(/\s+/)
+      .map((w) => w.replace(/'s$|'/g, ''))
+      .filter((w) => w && !COMMAND_WORDS.has(w) && !NOT_TRACK_NAMES.has(w));
   }
 
   function isMultiTrack(text) {
@@ -188,7 +213,7 @@ window.SessionPilot.VoiceRouter = (() => {
   const ONE_AT_A_TIME = 'I change one track at a time. Which track first?';
 
   // Pick between a spoken number and the names scored for the same request.
-  function pickTrack(scored, byNumber, numberSaid) {
+  function pickTrack(scored, byNumber, numberSaid, plural = false) {
     if (byNumber) {
       // "turn up track 6 to match the lead vocal": a different name too, so ask.
       if (!scored.length || scored.some((e) => e.track.id === byNumber.id)) return byNumber;
@@ -197,7 +222,8 @@ window.SessionPilot.VoiceRouter = (() => {
     }
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const sel = getSelectedTrack();
-      const tiedSelected = sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
+      // a plural ("the vocals") means several, so ask instead of taking the selected one
+      const tiedSelected = !plural && sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
       if (tiedSelected) return tiedSelected.track;
       const names = scored.filter((e) => e.score === scored[0].score).map((e) => e.track.name);
       lastProblem = `Which track do you mean: ${names.map((n) => `"${n}"`).join(' or ')}?`;
@@ -209,6 +235,17 @@ window.SessionPilot.VoiceRouter = (() => {
   function numberSaid(text) {
     const m = normalizeText(spokenTrackNumbers(text)).match(/\btracks? (\d+)\b/);
     return m ? m[1] : null;
+  }
+
+  // "solo bass and drums": two different tracks named.
+  function namesSeveralTracks(words) {
+    const parts = String(words || '').split(/\s+(?:and|plus)\s+/).filter(Boolean);
+    if (parts.length < 2) return false;
+    const tops = parts.map((part) => getTracks()
+      .map((track) => ({ track, score: scoreTrackMatch(track, part) }))
+      .filter((e) => e.score > 0)
+      .sort((a, b) => b.score - a.score)[0]).filter(Boolean);
+    return new Set(tops.map((e) => e.track.id)).size > 1;
   }
 
   function resolveTrackReference(targetPhrase) {
@@ -227,14 +264,18 @@ window.SessionPilot.VoiceRouter = (() => {
     // Score names on the words other than "track N"; plurals also match ("the guitars").
     const nameWords = normalizedTarget.replace(/\btracks? \d+\b/g, ' ').replace(/\s+/g, ' ').trim();
     const singularWords = nameWords.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
+    if (namesSeveralTracks(nameWords)) { lastProblem = ONE_AT_A_TIME; return null; }
     const scored = nameWords
       ? getTracks()
         .map((track) => ({ track, score: Math.max(scoreTrackMatch(track, nameWords), scoreTrackMatch(track, singularWords)) }))
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score)
       : [];
-    const picked = pickTrack(scored, byNumber, numberSaid(targetPhrase));
-    return picked === undefined ? null : picked;
+    const picked = pickTrack(scored, byNumber, numberSaid(targetPhrase), singularWords !== nameWords);
+    if (picked !== undefined) return picked;
+    const left = leftoverNameWords(targetPhrase);
+    if (left.length) lastProblem = `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
+    return null;
   }
 
   // "pan the bass left" / "bass volume up": the named track, else the selected one.
@@ -251,14 +292,21 @@ window.SessionPilot.VoiceRouter = (() => {
       .trim();
     if (!phrase) return byNumber || getSelectedTrack();
     if (/^(this|that|current|selected|it)$/.test(phrase)) return byNumber || getSelectedTrack();
+    if (namesSeveralTracks(phrase)) { lastProblem = ONE_AT_A_TIME; return null; }
     const singular = phrase.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
     const scored = getTracks()
-      .map((track) => ({ track, score: scoreTrackMatch(track, singular) }))
+      .map((track) => ({ track, score: Math.max(scoreTrackMatch(track, phrase), scoreTrackMatch(track, singular)) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score);
-    const picked = pickTrack(scored, byNumber, numberSaid(text));
+    const picked = pickTrack(scored, byNumber, numberSaid(text), singular !== phrase);
     if (picked !== undefined) return picked;
-    return unknownTrackName(text) ? null : getSelectedTrack(); // no track named
+    // "turn up kick" with no Kick track: say so, never use the selected track.
+    const left = leftoverNameWords(text);
+    if (left.length) {
+      lastProblem = `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
+      return null;
+    }
+    return getSelectedTrack(); // no track named
   }
 
   // "turn the click up" with no Click track: the word named, or null.
@@ -431,6 +479,10 @@ window.SessionPilot.VoiceRouter = (() => {
 
     if (isQuestion(transcript)) {
       return { kind: 'fallback', question: true };
+    }
+
+    if (/^\s*(?:please\s+)?(?:don'?t|dont|do\s+not|never)\b/i.test(String(transcript || ''))) {
+      return { kind: 'handled', reply: "Okay, I won't change anything." };
     }
 
     const text = normalizeText(transcript);

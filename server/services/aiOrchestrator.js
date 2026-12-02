@@ -175,6 +175,8 @@ const INTENT_PATTERNS = [
       /\b(turn|bring|drop|lower|raise|boost|cut|pull|push)\b.*\b(up|down|\d+(?:\.\d+)?\s*(?:db|decibels?))\b/i,
       /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+[-+]?\s?\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i,
       /^\s*(?:please\s+)?set\s+.+?\s+(?:to|at)\s+(?:-|minus\s+)/i,
+      /^\s*(?:please\s+)?set\s+(?!(?:the\s+)?(?:tempo|bpm|time|key|grid|zoom|loop|metronome|count|pre-?roll|marker|region|project|session|sample|buffer|latency)\b)[a-z][a-z0-9 ]*?\s+(?:to|at)\s+\d+(?:\.\d+)?\s*(?:%|percent)?\s*$/i,
+      /^\s*(?:please\s+)?[a-z][a-z0-9 ]*?\s+(?:up|down)\s+\d+(?:\.\d+)?\s*(?:db|decibels?)\s*$/i,
       /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:to|at)\s+\d+(?:\.\d+)?\s*$/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
       /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
     intent: 'set_volume', actionType: 'safe_action'
@@ -343,10 +345,53 @@ function spokenTrackNumbers(text) {
 }
 
 function messageText(message) {
-  const words = spokenTrackNumbers(message).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const words = ordinalTracks(spokenTrackNumbers(message)).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   // add singular forms: "doubles" -> "double", "drums" stays matchable as "drum" and "drums"
   const extra = words.filter((w) => w.length > 3 && /s$/.test(w) && !/ss$/.test(w)).map((w) => w.slice(0, -1));
   return ' ' + words.join(' ') + ' ' + extra.join(' ') + ' ';
+}
+
+// "the second track", "2nd track": track numbers too.
+const ORDINAL_TRACKS = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
+  '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, '5th': 5, '6th': 6, '7th': 7, '8th': 8, '9th': 9, '10th': 10 };
+function ordinalTracks(text) {
+  return String(text || '').replace(/\b(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|[4-9]th|10th)\s+track\b/gi,
+    (all, o) => `track ${ORDINAL_TRACKS[o.toLowerCase()]}`);
+}
+
+// Words that are part of a command, not a track's name. What is left after
+// removing them ("mute kick" -> "kick") is a name the user said.
+const COMMAND_WORDS = new Set(('mute unmute solo unsolo arm disarm select focus highlight pan turn bring set make rename record recording ' +
+  'enable disable monitor monitoring volume level levels fader gain up down left right center centre middle hard all way louder ' +
+  'quieter softer to by at percent db decibel decibels it its this that these those please now just can could would will you i me ' +
+  'we us want need go quiet loud boost cut lower raise drop push pull dip tame trim attenuate bit little lot more less some ' +
+  'slightly again back off on and or the a an my our of in for with so is are too track tracks minus plus also then really very ' +
+  'quick quickly real okay ok hey yeah while when during until notch touch tad smidge hair same thing one').split(' '));
+function leftoverNameWords(text) {
+  return ordinalTracks(spokenTrackNumbers(text)).toLowerCase()
+    .replace(/\btracks? \d+\b/g, ' ')
+    .replace(/[^a-z\s']+/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/'s$|'/g, ''))
+    .filter((w) => w && !COMMAND_WORDS.has(w) && !NOT_TRACK_NAMES.has(w));
+}
+
+// Tracks whose names appear in a piece of text, best first, with the alias that matched.
+function scoreNamedTracks(tracks, text) {
+  const scored = [];
+  for (const track of tracks) {
+    const full = String(track.name || '').toLowerCase().trim();
+    let score = 0;
+    let alias = '';
+    for (const a of trackAliases(track)) {
+      if (text.includes(' ' + a + ' ')) {
+        const s = a.length + (a === full ? 100 : 0);
+        if (s > score) { score = s; alias = a; }
+      }
+    }
+    if (score > 0) scored.push({ track, score, alias });
+  }
+  return scored.sort((x, y) => y.score - x.score);
 }
 
 async function targetTrack(bridge, message) {
@@ -372,16 +417,15 @@ async function targetTrack(bridge, message) {
       byNumber = list.data.find((tr) => tr.index === parseInt(num[1], 10) - 1) || null;
     }
     if (byNumber === null) return { ok: true, data: null, noNumber: parseInt(num[1], 10), trackCount: list.data.length };
-    const scored = [];
-    for (const track of list.data) {
-      const full = String(track.name || '').toLowerCase().trim();
-      let score = 0;
-      for (const alias of trackAliases(track)) {
-        if (text.includes(' ' + alias + ' ')) score = Math.max(score, alias.length + (alias === full ? 100 : 0));
+    const scored = scoreNamedTracks(list.data, text);
+    // "solo bass and drums": two different tracks named, so one at a time.
+    const parts = text.split(/ (?:and|plus) /).filter((part) => part.trim());
+    if (parts.length > 1) {
+      const tops = parts.map((part) => scoreNamedTracks(list.data, ' ' + part.trim() + ' ')[0]).filter(Boolean);
+      if (new Set(tops.map((s) => s.track)).size > 1 && tops.every((s, i) => i === 0 || s.alias !== tops[0].alias)) {
+        return { ok: true, data: null, multi: true };
       }
-      if (score > 0) scored.push({ track, score });
     }
-    scored.sort((x, y) => y.score - x.score);
     if (byNumber) {
       // "turn up track 6 to match the lead vocal": the number and a different
       // name disagree, so ask instead of guessing.
@@ -390,12 +434,15 @@ async function targetTrack(bridge, message) {
     }
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const tied = scored.filter((s) => s.score === scored[0].score).map((s) => s.track);
-      const selectedTied = tied.find((tr) => tr.isSelected);
+      // "mute the vocals" with Lead Vocal and Vocal Double: a plural means several, so ask.
+      const plural = text.includes(' ' + scored[0].alias + 's ');
+      const selectedTied = !plural && tied.find((tr) => tr.isSelected);
       if (selectedTied) return { ok: true, data: selectedTied };
       return { ok: true, data: null, ambiguous: tied.map((tr) => tr.name) };
     }
     if (scored.length) return { ok: true, data: scored[0].track };
-    const unknown = unknownTrackName(message);
+    // "mute kick" with no Kick track: say so, never fall back to the selected track.
+    const unknown = unknownTrackName(message) || leftoverNameWords(message).join(' ');
     if (unknown) return { ok: true, data: null, unknown };
   }
   return bridge.getSelectedTrack();
@@ -452,6 +499,8 @@ function parseRename(message) {
 }
 
 function classifyIntent(message) {
+  // "don't mute the bass", "do not arm it": a negative is never a command.
+  if (/^\s*(?:please\s+)?(?:don'?t|dont|do\s+not|never)\b/i.test(String(message || ''))) return null;
   let workflowMatch = null;
   const question = isQuestion(message);
   for (const entry of INTENT_PATTERNS) {
@@ -907,7 +956,10 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'disarm_track': {
-      const selected = await bridge.getSelectedTrack();
+      const selected = await targetTrack(bridge, message);
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict) {
+        return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      }
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to disarm first.", [], 'advice');
       }
