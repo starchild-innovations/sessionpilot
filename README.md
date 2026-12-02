@@ -152,7 +152,7 @@ The app defaults to `MockReaperBridge` for easy first-run. To connect to a real 
 
 ### Option 1: JSON queue bridge
 
-1. In REAPER, open **Actions > Show action list > New action > Load ReaScript**, and pick `reaper/SessionPilotBridge.lua` **from this folder**. Do not copy it elsewhere: it finds the `reaper_bridge` folder next to it, which is where the server looks by default.
+1. In REAPER, open **Actions > Show action list > New action > Load ReaScript**, and pick `reaper/SessionPilotBridge.lua` **from this folder**. Do not copy it elsewhere: it uses the `reaper_bridge` folder at the top of this repo, which is where the server looks by default.
 2. Run the script. It keeps running in the background.
 3. In `.env`, set `USE_REAL_BRIDGE=1`, then start the server with `npm start`.
 
