@@ -11,6 +11,7 @@ module.exports = function setupWebSocket(server, bridge) {
   // (not browsers) are allowed.
   const { hostName } = require('../middleware/localGuard');
   const allowedHosts = new Set(['localhost', '127.0.0.1', '[::1]',
+    ...(process.env.HOST && !['0.0.0.0', '::'].includes(process.env.HOST) ? [hostName(process.env.HOST)] : []),
     ...(process.env.ALLOWED_HOSTS || '').split(',').map(s => hostName(s)).filter(Boolean)]);
 
   function sameOrigin({ origin, req }) {

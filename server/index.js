@@ -27,7 +27,9 @@ const server = http.createServer(app);
 // Right host only, and no state changes from other sites (SessionPilot has no login).
 const { createLocalGuard } = require('./middleware/localGuard');
 const allowedHosts = (process.env.ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean);
-app.use(createLocalGuard({ allowedHosts }));
+// A specific HOST address is also a name SessionPilot answers to; 0.0.0.0 is not.
+const bindHost = process.env.HOST && !['0.0.0.0', '::'].includes(process.env.HOST) ? [process.env.HOST] : [];
+app.use(createLocalGuard({ allowedHosts: [...bindHost, ...allowedHosts] }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
