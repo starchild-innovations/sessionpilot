@@ -228,3 +228,26 @@ test('"arm the lead vocal" works typed', () => {
   assert.strictEqual(ai.classifyIntent('disarm the lead vocal').intent, 'disarm_track');
 });
 
+test('"down 3 dB" lowers, "up 3 dB" raises and waits for a click, "to -6 dB" sets', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.deepStrictEqual(ai.extractArgs('turn the vocal down 3 dB', 'set_volume'), { volumeDeltaDb: -3 });
+  assert.deepStrictEqual(ai.extractArgs('boost the bass 2 dB', 'set_volume'), { volumeDeltaDb: 2 });
+  assert.ok(Math.abs(ai.extractArgs('set the vocal to -6 dB', 'set_volume').volume - 0.501) < 0.01);
+  assert.strictEqual(ai.classifyIntent('drop the lead vocal 3 dB').intent, 'set_volume');
+  assert.strictEqual(ai.classifyIntent('turn the lead vocal up 2 dB').intent, 'set_volume');
+  assert.deepStrictEqual(ai.extractArgs('pan the bass 150% left', 'set_pan'), { pan: -1 });
+
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-db');
+  const bridge = new MockBridge();
+  const down = await orchestrator.processMessage(bridge, 'turn the bass down 6 dB', { sessionId: 's-db' });
+  const dAct = (down.proposedActions || []).find((a) => a.type === 'setTrackVolume');
+  assert.ok(dAct.args.volume < 0.6, `down 6 dB lowers (got ${dAct.args.volume})`);
+  assert.strictEqual(dAct.requiresConfirmation, false);
+  const up = await orchestrator.processMessage(bridge, 'turn the bass up 6 dB', { sessionId: 's-db' });
+  const uAct = (up.proposedActions || []).find((a) => a.type === 'setTrackVolume');
+  assert.ok(uAct.args.volume > 1.5, `up 6 dB raises (got ${uAct.args.volume})`);
+  assert.strictEqual(uAct.requiresConfirmation, true);
+  assert.strictEqual(up.requiresConfirmation, true);
+});
+

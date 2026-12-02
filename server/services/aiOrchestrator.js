@@ -171,7 +171,8 @@ const INTENT_PATTERNS = [
 
   // Volume / pan controls
   {
-    patterns: [/\b(turn|set|bring)\s*(up|down)\s*(the\s*)?(volume|level|fader)/i, /\bvolume\b.*\b(up|down|\d)/i, /\b(louder|quieter|softer)\b/i, /\bset\s*(the\s*)?volume\b/i, /\bturn\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i, /\bbring\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i],
+    patterns: [/\b(turn|set|bring)\s*(up|down)\s*(the\s*)?(volume|level|fader)/i, /\bvolume\b.*\b(up|down|\d)/i, /\b(louder|quieter|softer)\b/i, /\bset\s*(the\s*)?volume\b/i, /\bturn\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i, /\bbring\s+(it\s+|the\s+\w+\s+)?(up|down)\b/i,
+      /\b(turn|bring|drop|lower|raise|boost|cut|pull|push)\b.*\b(up|down|\d+(?:\.\d+)?\s*(?:db|decibels?))\b/i],
     intent: 'set_volume', actionType: 'safe_action'
   },
   {
@@ -485,8 +486,14 @@ function extractArgs(message, intent) {
       // "3 dB", "-6 dB", "minus 6 decibels": a level in decibels (0 dB = unity gain).
       const dbMatch = message.match(/(-|minus\s+)?(\d+(?:\.\d+)?)\s*(?:db|decibels?)\b/i);
       if (dbMatch) {
-        const db = parseFloat(dbMatch[2]) * (dbMatch[1] ? -1 : 1);
-        return { volume: clampVol(Math.pow(10, db / 20)) };
+        const n = parseFloat(dbMatch[2]);
+        if (dbMatch[1]) return { volume: clampVol(Math.pow(10, -n / 20)) }; // "-6 dB": a level
+        const absolute = /\b(to|at)\s+\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i.test(message);
+        const down = /\b(down|cut|lower|drop|reduce|decrease|quieter|softer|pull)\b/i.test(message);
+        const up = /\b(up|boost|raise|increase|louder|push|add)\b/i.test(message);
+        // "turn the vocal down 3 dB" / "boost the bass 2 dB": a change from the current level
+        if (!absolute && (down || up)) return { volumeDeltaDb: down ? -n : n };
+        return { volume: clampVol(Math.pow(10, n / 20)) };
       }
       const pctMatch = message.match(/(\d+(?:\.\d+)?)\s*(?:%|percent\b)/i);
       if (pctMatch) return { volume: clampVol(parseFloat(pctMatch[1]) / 100) };
@@ -504,7 +511,7 @@ function extractArgs(message, intent) {
       // Parse pan like "pan left", "pan right", "pan center", "pan -0.5", "pan 50% left"
       const pctPanMatch = message.match(/(\d+)\s*%?\s*(left|right)/i);
       if (pctPanMatch) {
-        const val = parseInt(pctPanMatch[1], 10) / 100;
+        const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         return { pan: pctPanMatch[2].toLowerCase() === 'left' ? -val : val };
       }
       if (/\bcenter\b|\bcentre\b|\bmiddle\b/i.test(message)) return { pan: 0 };
@@ -1066,9 +1073,12 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("Select a track first to adjust its volume.", [], 'advice', baseContext);
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
+      const currentVol = selected.data.volume !== undefined ? selected.data.volume : 1.0;
       let targetVolume = args.volume;
+      if (targetVolume === undefined && args.volumeDeltaDb !== undefined) {
+        targetVolume = Math.max(0, Math.min(2.0, currentVol * Math.pow(10, args.volumeDeltaDb / 20)));
+      }
       if (targetVolume === undefined && args.volumeDelta !== undefined) {
-        const currentVol = selected.data.volume !== undefined ? selected.data.volume : 1.0;
         targetVolume = Math.max(0, Math.min(2.0, currentVol + args.volumeDelta));
       }
       if (targetVolume === undefined) {
@@ -1081,7 +1091,8 @@ async function handleDirectAction(bridge, matched, message) {
           type: 'setTrackVolume',
           args: { trackIndex: selected.data.index, volume: targetVolume },
           label: `Set "${trackName}" volume to ${pctDisplay}%`,
-          requiresConfirmation: false
+          // A boost of 3 dB or more is never applied without a click.
+          requiresConfirmation: targetVolume > currentVol * 1.41
         }],
         matched.actionType,
         baseContext
