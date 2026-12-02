@@ -65,8 +65,8 @@ test('runAgent stops after MAX_TURNS even if the model keeps calling tools', asy
     }
   };
   const res = await runAgent({ client, bridge, message: 'loop forever' });
-  assert.strictEqual(res.proposedActions.length, 0);
-  assert.strictEqual(typeof res.message, 'string');
+  // Only reads, no text and no plan: nothing usable, so it falls back (null).
+  assert.strictEqual(res, null);
 });
 
 test('runAgent returns null without a client', async () => {
@@ -75,4 +75,13 @@ test('runAgent returns null without a client', async () => {
   const res = await runAgent({ client: null, bridge: new MockBridge(), message: 'hi' });
   assert.strictEqual(res, null);
   if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+});
+
+test('runAgent returns null when Claude gives no text and no actions (cut off or declined)', async () => {
+  const bridge = new MockBridge();
+  for (const stop of ['max_tokens', 'refusal']) {
+    const script = [{ stop_reason: stop, content: [{ type: 'thinking', thinking: '' }] }];
+    const res = await runAgent({ client: fakeClient(script), bridge, message: 'plan my session' });
+    assert.strictEqual(res, null, `stop_reason ${stop} should fall back`);
+  }
 });

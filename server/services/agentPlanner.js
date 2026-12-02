@@ -63,7 +63,11 @@ async function runAgent({ client, bridge, message, history = [] }) {
   let finalText = '';
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    const resp = await active.messages.create({ model: MODEL, max_tokens: 2048, system, tools, messages });
+    // Thinking counts toward max_tokens on current Claude models, so leave room for it.
+    const resp = await active.messages.create({ model: MODEL, max_tokens: 16000, system, tools, messages });
+    if (resp.stop_reason === 'max_tokens' || resp.stop_reason === 'refusal') {
+      console.warn(`[agent] Claude stopped with ${resp.stop_reason}; falling back if nothing usable came back`);
+    }
 
     const textParts = (resp.content || []).filter((c) => c.type === 'text').map((c) => c.text);
     if (textParts.length) finalText = textParts.join('\n').trim();
@@ -104,6 +108,10 @@ async function runAgent({ client, bridge, message, history = [] }) {
 
     if (resp.stop_reason !== 'tool_use') break;
   }
+
+  // Nothing usable (a cut-off or declined reply): return null so the caller
+  // falls back to Default-mode rules instead of claiming the work is done.
+  if (!finalText && proposedActions.length === 0) return null;
 
   return {
     message: finalText || 'Done.',
