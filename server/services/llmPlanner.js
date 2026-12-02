@@ -1,5 +1,6 @@
 const { PLAN_KINDS, validatePlan } = require('./plannerSchema');
 const { CLAUDE_MODEL } = require('./claudeModel');
+let lastLlmError = null;
 const userProfileService = require('./userProfile');
 
 // LLM integration (optional — requires ANTHROPIC_API_KEY env var and @anthropic-ai/sdk)
@@ -316,6 +317,7 @@ async function planWithLLM(message, context) {
     return finalizePlan(parsed);
   } catch (err) {
     console.error('LLM planner error:', err.message);
+    lastLlmError = err;
     return null;
   }
 }
@@ -429,12 +431,21 @@ async function planAdvisor({ message, context }) {
     return finalizePlan({ ...parsed, kind: 'advice' });
   } catch (err) {
     console.error('LLM advisor error:', err.message);
+    lastLlmError = err;
     return null;
   }
+}
+
+// The last Claude error from the planner or advisor, for the chat to explain.
+function takeLastLlmError() {
+  const err = lastLlmError;
+  lastLlmError = null;
+  return err;
 }
 
 module.exports = {
   plan,
   planAdvisor,
-  responseText
+  responseText,
+  takeLastLlmError
 };

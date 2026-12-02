@@ -118,3 +118,22 @@ test('a wrong model name points to ANTHROPIC_MODEL', async () => {
   const res = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook', { sessionId: 's-404', __agentOverride: notFound });
   assert.match(res.message, /Check ANTHROPIC_MODEL/);
 });
+
+test('a question about vocal setup does not run the setup workflow', () => {
+  const ai = require('../server/services/aiOrchestrator');
+  const q = ai.classifyIntent('how should I set up a vocal chain for this song');
+  assert.ok(!q || !q.workflow, 'a question must not match a workflow intent');
+  const cmd = ai.classifyIntent('set up a lead vocal track');
+  assert.strictEqual(cmd && cmd.intent, 'setup_lead_vocal');
+  const polite = ai.classifyIntent('can you set up a lead vocal');
+  assert.strictEqual(polite && polite.intent, 'setup_lead_vocal');
+});
+
+test('an outage is described as an outage, not as unreachable', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-529');
+  const bridge = new MockBridge();
+  const overloaded = async () => { const e = new Error('overloaded'); e.status = 529; throw e; };
+  const res = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook', { sessionId: 's-529', __agentOverride: overloaded });
+  assert.match(res.message, /overloaded or having an outage/);
+});

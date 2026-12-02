@@ -271,9 +271,18 @@ const INTENT_PATTERNS = [
  * Classify the user's message into an intent.
  * Returns the first matching pattern entry or null.
  */
+// "How should I set up a vocal chain?" asks for advice; it must not run the
+// vocal-setup workflow. Polite commands ("can you set up a vocal track") still do.
+const QUESTION_RE = /^\s*(how|what|which|why|when|should|is it|do i|does)\b/i;
+function isQuestion(message) {
+  return QUESTION_RE.test(String(message || ''));
+}
+
 function classifyIntent(message) {
   let workflowMatch = null;
+  const question = isQuestion(message);
   for (const entry of INTENT_PATTERNS) {
+    if (question && entry.workflow) continue;
     for (const pattern of entry.patterns) {
       if (pattern.test(message)) {
         workflowMatch = entry;

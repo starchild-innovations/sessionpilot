@@ -274,28 +274,28 @@ async function buildPlannerResponse(bridge, plan) {
 // shown for that message.
 const agentNoticeShown = new Map();
 
+// Why Claude could not answer, in plain words.
+function claudeFailureCause(err) {
+  const status = err && (err.status || err.statusCode);
+  const text = String((err && err.message) || '');
+  if (/credit balance|insufficient|billing/i.test(text)) return 'the Anthropic account has no credits';
+  if (status === 401 || status === 403) return 'Claude rejected the API key. Check ANTHROPIC_API_KEY';
+  if (status === 404) return 'Claude does not recognise the model. Check ANTHROPIC_MODEL';
+  if (status === 400) return 'Claude rejected the request (400)';
+  if (status === 429) return 'Claude is rate-limiting requests. Try again shortly';
+  if (status >= 500) return 'Claude is overloaded or having an outage. Try again shortly';
+  return 'Claude could not be reached';
+}
+
 function describeAgentFailure(err) {
   if (err && err.noKey) {
     return 'AI Engineer mode needs ANTHROPIC_API_KEY in .env (see the README). Default mode answered instead.';
   }
-  const status = err && (err.status || err.statusCode);
-  const text = String((err && err.message) || '');
-  if (/credit balance|insufficient|billing/i.test(text)) {
-    return 'AI Engineer mode is unavailable: the Anthropic account has no credits. Default mode answered instead.';
-  }
-  if (status === 401 || status === 403) {
-    return 'AI Engineer mode is unavailable: Claude rejected the API key. Check ANTHROPIC_API_KEY. Default mode answered instead.';
-  }
-  if (status === 404) {
-    return 'AI Engineer mode is unavailable: Claude does not recognise the model. Check ANTHROPIC_MODEL. Default mode answered instead.';
-  }
-  if (status === 400) {
-    return 'AI Engineer mode is unavailable: Claude rejected the request (400). Default mode answered instead.';
-  }
-  if (status === 429) {
-    return 'AI Engineer mode is rate-limited by Claude right now, so Default mode answered. Try again shortly.';
-  }
-  return 'AI Engineer mode could not reach Claude, so Default mode answered instead.';
+  return `AI Engineer mode is unavailable: ${claudeFailureCause(err)}. Default mode answered instead.`;
+}
+
+function describePlannerFailure(err) {
+  return `Claude is unavailable: ${claudeFailureCause(err)}. SessionPilot used its built-in rules.`;
 }
 
 module.exports = {
@@ -421,6 +421,16 @@ module.exports = {
           : (contextSnapshot.session && contextSnapshot.session.transportState) || 'stopped'
       }
     };
+
+    // Default-mode planner/advisor errors (with a key set) are explained once per session.
+    const llmErr = typeof planner.takeLastLlmError === 'function' ? planner.takeLastLlmError() : null;
+    if (llmErr && !agentNotice) {
+      const notice = describePlannerFailure(llmErr);
+      if (agentNoticeShown.get(sessionId) !== notice) {
+        agentNoticeShown.set(sessionId, notice);
+        agentNotice = notice;
+      }
+    }
 
     if (agentNotice && response) {
       response.message = response.message ? `${agentNotice}\n\n${response.message}` : agentNotice;
