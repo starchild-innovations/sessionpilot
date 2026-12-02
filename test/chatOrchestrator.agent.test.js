@@ -328,3 +328,25 @@ test('"make the bass quieter" is a volume change', () => {
   assert.strictEqual(ai.classifyIntent('the vocal is too quiet').intent, 'diagnose_low_input');
 });
 
+test('a named track wins over sound-alike numbers; amounts after "to" stay amounts', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-homo');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const drums = tracks.find((t) => /drum/i.test(t.name));
+  const bass = tracks.find((t) => /bass/i.test(t.name));
+  const first = async (said, type) => ((await orchestrator.processMessage(bridge, said, { sessionId: 's-homo' })).proposedActions || []).find((a) => a.type === type);
+  assert.strictEqual((await first('mute the drums track too', 'muteTrack')).args.trackIndex, drums.index);
+  assert.strictEqual((await first('mute the drums track for', 'muteTrack')).args.trackIndex, drums.index);
+  const pan = await first('pan the bass track to 50 left', 'setTrackPan');
+  assert.strictEqual(pan.args.trackIndex, bass.index);
+  assert.strictEqual(pan.args.pan, -0.5);
+  const multi = await orchestrator.processMessage(bridge, 'mute tracks three and four', { sessionId: 's-homo' });
+  assert.ok(!(multi.proposedActions || []).length);
+  assert.match(multi.message, /one track at a time/);
+  assert.strictEqual((await first('mute track to', 'muteTrack')).args.trackIndex, 1);
+  assert.strictEqual((await first('pan track to left', 'setTrackPan')).args.trackIndex, 1);
+  assert.strictEqual(ai.classifyIntent('arm the track for recording').intent, 'arm_track');
+});
+

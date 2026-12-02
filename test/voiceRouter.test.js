@@ -69,3 +69,19 @@ test('spoken number words and "select track N"', async () => {
   assert.strictEqual(multi.kind, 'handled');
 });
 
+test('spoken: a named track wins over sound-alike numbers', async () => {
+  const id = async (said) => {
+    const r = await VR.route(said);
+    return r.pending ? r.pending.actions[0].args.trackId : r.kind;
+  };
+  assert.strictEqual(await id('mute the drums track too'), 't3');
+  assert.strictEqual(await id('solo the bass track too'), 't2');
+  assert.strictEqual(await id('mute the guitar l track for'), 't4');
+  const pan = await VR.route('pan the bass track to 50 left');
+  assert.strictEqual(pan.pending.actions[0].args.trackId, 't2');
+  assert.strictEqual(pan.pending.actions[0].args.pan, -0.5);
+  assert.strictEqual((await VR.route('mute tracks three and four')).kind, 'handled');
+  assert.strictEqual(await id('pan track to left'), 't2');
+  assert.strictEqual(await id('mute track two'), 't2');
+});
+

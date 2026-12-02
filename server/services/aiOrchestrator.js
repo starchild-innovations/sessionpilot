@@ -306,26 +306,28 @@ function trackAliases(track) {
   return [...aliases].filter((a) => a.length > 2 && !GENERIC_TRACK_WORDS.has(a));
 }
 
-// "track two", "track to left": speech recognition often writes numbers as
-// words or homophones. Only words right after "track(s)" are read as numbers,
-// and the homophones (to, too, for, won, ate) only before a direction or at the end.
+// "track two": speech recognition often writes numbers as words. Number
+// words count only right after "track(s)" ("track one more time" excepted).
+// Sound-alikes (to, too, for, won, ate) count only in a bare command such as
+// "pan track to left" or "mute track to", never after a track name ("mute
+// the drums track too") or before an amount ("pan the bass track to 30% left").
 const TRACK_NUMBER_WORDS = {
-  one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7,
-  eight: 8, ate: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
-  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+  eighteen: 18, nineteen: 19, twenty: 20
 };
-const HOMOPHONE_NUMBERS = new Set(['to', 'too', 'for', 'won', 'ate']);
+const HOMOPHONE_NUMBERS = { to: 2, too: 2, for: 4, won: 1, ate: 8 };
+const NUMBER_WORD_ALT = Object.keys(TRACK_NUMBER_WORDS).join('|');
+const TRACK_NUMBER_WORD_RE = new RegExp(`\\b(tracks?)\\s+(${NUMBER_WORD_ALT})\\b(?!\\s+(?:more|of|times?|thing)\\b)`, 'gi');
+const SECOND_NUMBER_WORD_RE = new RegExp(`\\b(tracks?\\s+\\d+\\s+(?:and|or)\\s+(?:track\\s+)?)(${NUMBER_WORD_ALT})\\b`, 'gi');
+const BARE_TRACK_COMMAND_RE = /^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select|focus|highlight|pan|turn(?:\s+(?:up|down))?|bring(?:\s+(?:up|down))?)\s+(?:(?:up|down)\s+)?track\s+)(to|too|for|won|ate)((?:\s+(?:hard|all|the|way|left|right|center|centre|up|down|louder|quieter|please|now))*\s*[.!?]*\s*)$/i;
 function spokenTrackNumbers(text) {
-  return String(text || '').replace(/\b(tracks?)\s+([a-z]+)\b([\s,.!?]+[a-z]+)?/gi, (all, word, num, next) => {
-    const key = num.toLowerCase();
-    const n = TRACK_NUMBER_WORDS[key];
-    if (!n) return all;
-    const after = String(next || '').replace(/[^a-z]/gi, '').toLowerCase();
-    if (HOMOPHONE_NUMBERS.has(key) && after && !/^(left|right|center|centre|up|down|volume|by|please|and|now|hard|all|louder|quieter)$/.test(after)) {
-      return all;
-    }
-    return `${word} ${n}${next || ''}`;
-  });
+  let s = String(text || '');
+  const bare = s.match(BARE_TRACK_COMMAND_RE);
+  if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
+  s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
+  s = s.replace(SECOND_NUMBER_WORD_RE, (all, pre, num) => pre + TRACK_NUMBER_WORDS[num.toLowerCase()]);
+  return s;
 }
 
 function messageText(message) {
@@ -344,15 +346,8 @@ async function targetTrack(bridge, message) {
   const list = await bridge.listTracks();
   if (list && list.ok && Array.isArray(list.data)) {
     // "mute tracks 3 and 4": one track at a time.
-    if (/ tracks? \d+ (?:and |or )?(?:track )?\d+ /.test(text)) return { ok: true, data: null, multi: true };
-    // "mute track 3": REAPER's track number, unless a track is literally named "Track 3".
-    const num = text.match(/ tracks? (\d+) /);
-    if (num && !list.data.some((tr) => String(tr.name || '').toLowerCase().trim() === `track ${num[1]}`)) {
-      const n = parseInt(num[1], 10);
-      const byNumber = list.data.find((tr) => tr.index === n - 1);
-      if (byNumber) return { ok: true, data: byNumber };
-      return { ok: true, data: null, noNumber: n, trackCount: list.data.length };
-    }
+    if (/ tracks? \d+ (?:and|or) (?:track )?\d+ /.test(text)) return { ok: true, data: null, multi: true };
+    // A track's name wins over a number.
     const scored = [];
     for (const track of list.data) {
       const full = String(track.name || '').toLowerCase().trim();
@@ -370,6 +365,14 @@ async function targetTrack(bridge, message) {
       return { ok: true, data: null, ambiguous: tied.map((tr) => tr.name) };
     }
     if (scored.length) return { ok: true, data: scored[0].track };
+    // "mute track 3": REAPER's track number.
+    const num = text.match(/ tracks? (\d+) /);
+    if (num) {
+      const n = parseInt(num[1], 10);
+      const byNumber = list.data.find((tr) => tr.index === n - 1);
+      if (byNumber) return { ok: true, data: byNumber };
+      return { ok: true, data: null, noNumber: n, trackCount: list.data.length };
+    }
     const unknown = unknownTrackName(message);
     if (unknown) return { ok: true, data: null, unknown };
   }

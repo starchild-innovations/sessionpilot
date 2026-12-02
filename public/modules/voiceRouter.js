@@ -132,26 +132,28 @@ window.SessionPilot.VoiceRouter = (() => {
     return bestScore;
   }
 
-  // "track two", "track to left": speech recognition often writes numbers as
-  // words or homophones. Only words right after "track(s)" are read as numbers,
-  // and the homophones (to, too, for, won, ate) only before a direction or at the end.
+  // "track two": speech recognition often writes numbers as words. Number
+  // words count only right after "track(s)" ("track one more time" excepted).
+  // Sound-alikes (to, too, for, won, ate) count only in a bare command such as
+  // "pan track to left" or "mute track to", never after a track name ("mute
+  // the drums track too") or before an amount ("pan the bass track to 30% left").
   const TRACK_NUMBER_WORDS = {
-    one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7,
-    eight: 8, ate: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
-    fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+    eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+    eighteen: 18, nineteen: 19, twenty: 20
   };
-  const HOMOPHONE_NUMBERS = new Set(['to', 'too', 'for', 'won', 'ate']);
+  const HOMOPHONE_NUMBERS = { to: 2, too: 2, for: 4, won: 1, ate: 8 };
+  const NUMBER_WORD_ALT = Object.keys(TRACK_NUMBER_WORDS).join('|');
+  const TRACK_NUMBER_WORD_RE = new RegExp(`\\b(tracks?)\\s+(${NUMBER_WORD_ALT})\\b(?!\\s+(?:more|of|times?|thing)\\b)`, 'gi');
+  const SECOND_NUMBER_WORD_RE = new RegExp(`\\b(tracks?\\s+\\d+\\s+(?:and|or)\\s+(?:track\\s+)?)(${NUMBER_WORD_ALT})\\b`, 'gi');
+  const BARE_TRACK_COMMAND_RE = /^(\s*(?:please\s+)?(?:(?:un)?mute|(?:un)?solo|(?:dis|un)?arm|select|focus|highlight|pan|turn(?:\s+(?:up|down))?|bring(?:\s+(?:up|down))?)\s+(?:(?:up|down)\s+)?track\s+)(to|too|for|won|ate)((?:\s+(?:hard|all|the|way|left|right|center|centre|up|down|louder|quieter|please|now))*\s*[.!?]*\s*)$/i;
   function spokenTrackNumbers(text) {
-    return String(text || '').replace(/\b(tracks?)\s+([a-z]+)\b([\s,.!?]+[a-z]+)?/gi, (all, word, num, next) => {
-      const key = num.toLowerCase();
-      const n = TRACK_NUMBER_WORDS[key];
-      if (!n) return all;
-      const after = String(next || '').replace(/[^a-z]/gi, '').toLowerCase();
-      if (HOMOPHONE_NUMBERS.has(key) && after && !/^(left|right|center|centre|up|down|volume|by|please|and|now|hard|all|louder|quieter)$/.test(after)) {
-        return all;
-      }
-      return `${word} ${n}${next || ''}`;
-    });
+    let s = String(text || '');
+    const bare = s.match(BARE_TRACK_COMMAND_RE);
+    if (bare) s = bare[1] + HOMOPHONE_NUMBERS[bare[2].toLowerCase()] + bare[3];
+    s = s.replace(TRACK_NUMBER_WORD_RE, (all, word, num) => `${word} ${TRACK_NUMBER_WORDS[num.toLowerCase()]}`);
+    s = s.replace(SECOND_NUMBER_WORD_RE, (all, pre, num) => pre + TRACK_NUMBER_WORDS[num.toLowerCase()]);
+    return s;
   }
 
   // "track 3": REAPER's track number (indexes are 0-based). Undefined when no
@@ -164,12 +166,18 @@ window.SessionPilot.VoiceRouter = (() => {
     return tracks.find((tr) => tr.index === parseInt(m[1], 10) - 1) || null;
   }
 
+  function isMultiTrack(text) {
+    return /\btracks? \d+ (?:and|or) (?:track )?\d+\b/.test(normalizeText(spokenTrackNumbers(text)));
+  }
+
   function resolveTrackReference(targetPhrase) {
     const selectedTrack = getSelectedTrack();
     const normalizedTarget = normalizeText(targetPhrase);
-    if (/\btracks? \d+ (?:and |or )?(?:track )?\d+\b/.test(normalizeText(spokenTrackNumbers(targetPhrase)))) return null;
+    if (isMultiTrack(targetPhrase)) return null; // one track at a time
     const byNumber = trackByNumber(targetPhrase);
-    if (byNumber !== undefined) return byNumber;
+    // Only a number ("track 3") with no name: the track at that number.
+    const nameWords = normalizeText(spokenTrackNumbers(targetPhrase)).replace(/\b(tracks?|\d+|the|please|now)\b/g, ' ').trim();
+    if (byNumber !== undefined && !nameWords) return byNumber;
 
     if (!normalizedTarget) return selectedTrack || null;
 
@@ -183,7 +191,7 @@ window.SessionPilot.VoiceRouter = (() => {
       .sort((a, b) => b.score - a.score);
 
     if (scored.length === 0) {
-      return null;
+      return byNumber !== undefined ? byNumber : null;
     }
 
     if (scored.length > 1 && scored[0].score === scored[1].score) {
@@ -199,22 +207,24 @@ window.SessionPilot.VoiceRouter = (() => {
   let lastTie = null; // names that tied in the last namedTrackOrSelected call
   function namedTrackOrSelected(text) {
     lastTie = null;
-    if (/\btracks? \d+ (?:and |or )?(?:track )?\d+\b/.test(normalizeText(spokenTrackNumbers(text)))) return null;
+    if (isMultiTrack(text)) return null;
     const byNumber = trackByNumber(text);
-    if (byNumber !== undefined) return byNumber;
-    const phrase = normalizeText(text)
-      .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|track)\b/g, ' ')
+    const phrase = normalizeText(spokenTrackNumbers(text))
+      .replace(/\b(pan|left|right|center|centre|middle|volume|fader|turn|set|make|it|up|down|louder|quieter|softer|to|by|percent|hard|all|the|way|tracks?)\b/g, ' ')
       .replace(/[0-9%]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!phrase) return getSelectedTrack();
+    if (!phrase) return byNumber !== undefined ? byNumber : getSelectedTrack();
     if (/^(this|that|current|selected|it)$/.test(phrase)) return getSelectedTrack();
     const singular = phrase.split(' ').map((w) => (w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
     const scored = getTracks()
       .map((track) => ({ track, score: scoreTrackMatch(track, singular) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score);
-    if (scored.length === 0) return unknownTrackName(text) ? null : getSelectedTrack(); // no track named
+    if (scored.length === 0) {
+      if (byNumber !== undefined) return byNumber;
+      return unknownTrackName(text) ? null : getSelectedTrack(); // no track named
+    }
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const sel = getSelectedTrack();
       const tiedSelected = sel && scored.find((e) => e.score === scored[0].score && e.track.id === sel.id);
