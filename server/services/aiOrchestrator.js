@@ -182,7 +182,9 @@ const INTENT_PATTERNS = [
       /^\s*(?:please\s+)?(?!(?:pan|set|the\s+tempo|tempo)\b)[a-z][a-z0-9 ]*?\s+(?:to|at)\s+\d+(?:\.\d+)?\s*(?:%|percent)\s*$/i,
       /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:to|at)\s+\d+(?:\.\d+)?\s*$/i, /^\s*(?:please\s+)?set\s+(?:the\s+)?track\s+\d+\s+(?:to|at)\s+-\s?\d/i,
       /^\s*(?:please\s+)?(dip|tame|attenuate)\s+(the|my|it|this)\b/i, /^\s*(?:please\s+)?(?:lower|raise|reduce|boost)\s+(?:the|my|it|this)\b/i, /^\s*(?:the|my)\s+[a-z0-9 ]+?\s+(?:is|are)\s+too\s+(?:loud|hot)\b/i, /^\s*(?:please\s+)?trim\b.*\b\d+(?:\.\d+)?\s*(?:db|decibels?)\b/i],
-    intent: 'set_volume', actionType: 'safe_action'
+    intent: 'set_volume', actionType: 'safe_action',
+    // "set threshold to -20 on the compressor" is a plugin parameter (set_fx_parameter), not the fader
+    skipIf: (message) => /\b(?:set|turn)\s+(?:the\s+)?(?:threshold|ratio|frequency|freq|gain|attack|release|feedback|mix|drive|time|decay|cutoff|resonance)\s+(?:to|at)\b/i.test(message)
   },
   {
     patterns: [/\bpan\s*(left|right|center|centre|\d)/i, /\bset\s*(the\s*)?pan\b/i, /\bpan\s*(it|the|this)/i, /\bpan\b.*\b(left|right|center|centre|hard|wide)/i,
@@ -1305,7 +1307,7 @@ async function handleDirectAction(bridge, matched, message) {
         const fxList = await bridge.listTracks();
         const fxRe = new RegExp(`\\b${fxWord}\\b`, 'i');
         const namedFor = fxList && fxList.ok && Array.isArray(fxList.data) && fxList.data.some((tr) => fxRe.test(String(tr.name || '')));
-        if (!namedFor) return buildResponse('That sounds like an effect or tone setting, not the track\'s volume. SessionPilot can\'t change plugin settings yet; adjust it in the track\'s FX window. To change the track\'s level, say something like "turn the vocal down".', [], 'advice', baseContext);
+        if (!namedFor) return buildResponse('That sounds like an effect or tone setting, not the track\'s volume. To change a plugin on the selected track, name the parameter and a value, like "set threshold to -20 on the compressor"; or adjust it in the track\'s FX window. To change the track\'s level, say something like "turn the vocal down".', [], 'advice', baseContext);
       }
       const selected = await targetTrack(bridge, message);
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);

@@ -492,6 +492,12 @@ window.SessionPilot.VoiceRouter = (() => {
       return { kind: 'handled', reply: "Okay, I won't change anything." };
     }
 
+    // REAPER not connected: let the server reply (it explains) instead of running a command that will time out.
+    const connection = (State() && typeof State().get === 'function' && State().get('connection')) || null;
+    if (connection && connection.connected === false) {
+      return { kind: 'fallback' };
+    }
+
     const text = normalizeText(transcript);
 
     if (/^(select|focus|highlight)\b/.test(text)) {

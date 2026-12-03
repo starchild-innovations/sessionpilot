@@ -588,3 +588,27 @@ test('a track named for an effect is still a track ("Reverb Return")', async () 
   assert.strictEqual((r.proposedActions || []).find((a) => a.type === 'setTrackVolume').args.trackIndex, 8);
 });
 
+test('README example "set threshold to -20 on the compressor" sets the plugin parameter', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  assert.strictEqual(ai.classifyIntent('set threshold to -20 on the compressor').intent, 'set_fx_parameter');
+  assert.strictEqual(ai.classifyIntent('set the ratio to 4').intent, 'set_fx_parameter');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-fxp');
+  const bridge = new MockBridge();
+  const r = await orchestrator.processMessage(bridge, 'set threshold to -20 on the compressor', { sessionId: 's-fxp' });
+  assert.ok((r.proposedActions || []).some((a) => a.type === 'setFxParameter'), JSON.stringify(r.proposedActions));
+  assert.match((await orchestrator.processMessage(bridge, 'lower the reverb on the vocal', { sessionId: 's-fxp' })).message, /set threshold to -20 on the compressor/);
+});
+
+test('with REAPER disconnected, commands explain instead of claiming success', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-off');
+  const bridge = new MockBridge();
+  bridge._connected = false;
+  const r = await orchestrator.processMessage(bridge, 'hit play', { sessionId: 's-off' });
+  assert.ok(!(r.proposedActions || []).length, JSON.stringify(r.proposedActions));
+  assert.match(r.message, /REAPER isn't connected/);
+  const q = await orchestrator.processMessage(bridge, 'how should I set up a vocal chain?', { sessionId: 's-off' });
+  assert.doesNotMatch(q.message, /REAPER isn't connected, so I can't do that/);
+});
+

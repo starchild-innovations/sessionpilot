@@ -306,6 +306,19 @@ module.exports = {
     const matchedIntent = aiOrchestrator.classifyIntent(message);
     const extractedArgs = matchedIntent ? aiOrchestrator.extractArgs(message, matchedIntent.intent) : {};
 
+    // A command that would change the session can't run without REAPER: say so,
+    // instead of replying "Rolling playback." and letting the command time out.
+    const connection = (contextSnapshot && contextSnapshot.connection) || {};
+    if (matchedIntent && matchedIntent.actionType !== 'advice' && connection.connected === false) {
+      return createAssistantResponse({
+        message: "REAPER isn't connected, so I can't do that yet. Start REAPER and run the SessionPilot bridge script (see the README), then try again. Questions about recording still work.",
+        proposedActions: [],
+        requiresConfirmation: false,
+        actionType: 'advice',
+        context: { route: 'not_connected', intent: matchedIntent.intent }
+      });
+    }
+
     // ── Session Intake Intercept ──────────────────────────────────────────────
     // On the first message of a new session, greet the user and ask 2 quick
     // onboarding questions (goal + genre). If the user's first message is already
