@@ -412,7 +412,7 @@ You can chain multiple commands with "then":
 
 ## Data and AI services
 
-- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with a description of your session: project name, tempo, track names with their plugins and take counts, sections and health warnings, plus a short summary of your saved preferences (such as genre and notes). In AI Engineer mode the agent can also fetch plugin settings and take lists while it plans. Without a key, SessionPilot uses built-in rules and sends nothing to Anthropic.
+- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with a description of your session: project name, tempo, track names with their plugins and take counts, sections and health warnings, plus a short summary of your saved preferences (such as genre and notes). In AI Engineer mode the agent can also fetch, while it plans, each track's volume, pan, mute, solo and arm state, markers, your recent SessionPilot actions, plugin settings and take lists. It is not sent the project's file path or your saved notes in full. Without a key, SessionPilot uses built-in rules and sends nothing to Anthropic.
 - Voice control uses your web browser's speech recognition, which may send audio to Google or Microsoft, depending on the browser.
 - Your profile and preferences are saved on your computer, in `user_profile.json`.
 

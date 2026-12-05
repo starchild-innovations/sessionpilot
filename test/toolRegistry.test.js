@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { buildTools, EXCLUDED } = require('../server/services/toolRegistry');
+const { buildTools, EXCLUDED, sessionStateForAgent } = require('../server/services/toolRegistry');
 const actions = require('../server/routes/actions');
 const workflowService = require('../server/services/workflowService');
 
@@ -60,4 +60,35 @@ test('resolveTrackId falls back to the selected track when nothing is supplied',
   const result = await bridge.muteTrack(muteArgs);
   assert.strictEqual(result.ok, true);
   assert.strictEqual(result.data.id, target.id);
+});
+
+test('get_session_state leaves out the project path and the full saved profile', async () => {
+  const MockReaperBridge = require('../server/bridge/MockReaperBridge');
+  const { buildSessionContext } = require('../server/services/contextBuilder');
+  const bridge = new MockReaperBridge();
+  const context = await buildSessionContext(bridge);
+  context.userProfile = {
+    genre: 'soul',
+    notes: ['note one', 'note two', 'note three', 'private fourth note', 'private fifth note']
+  };
+  assert.ok(context.session.projectPath, 'mock bridge should report a project path');
+
+  const out = sessionStateForAgent(context);
+  const json = JSON.stringify(out);
+  assert.ok(!('projectPath' in out.session));
+  assert.ok(!json.includes(context.session.projectPath));
+  assert.ok(!('userProfile' in out));
+  assert.ok(!json.includes('private fourth note'));
+  assert.match(out.preferences, /genre: soul/);
+  assert.ok(Array.isArray(out.tracks) && out.tracks.length > 0, 'tracks are still sent');
+  // The input context is not changed.
+  assert.ok(context.session.projectPath && context.userProfile);
+});
+
+test('the get_session_state tool runs the filter', async () => {
+  const MockReaperBridge = require('../server/bridge/MockReaperBridge');
+  const { byName } = buildTools();
+  const out = await byName.get_session_state.execute(new MockReaperBridge(), {});
+  assert.ok(out.session && !('projectPath' in out.session));
+  assert.ok(!('userProfile' in out));
 });

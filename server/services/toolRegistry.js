@@ -12,6 +12,23 @@
 
 const workflowService = require('./workflowService');
 const { buildSessionContext } = require('./contextBuilder');
+const userProfile = require('./userProfile');
+
+// What get_session_state sends to Claude. It keeps what the agent plans
+// with and leaves out what the README does not disclose: the project's
+// file path (it usually holds the OS user name) and the saved profile in
+// full (only the same short summary the other Claude calls get).
+function sessionStateForAgent(context) {
+  const out = { ...(context || {}) };
+  if (out.session && typeof out.session === 'object') {
+    const { projectPath, ...session } = out.session;
+    out.session = session;
+  }
+  const summary = userProfile.summarize(out.userProfile);
+  delete out.userProfile;
+  if (summary) out.preferences = summary;
+  return out;
+}
 
 // Actions kept out of the write-tool surface:
 //  - getTrackFx / getFxParameters: read-only, already exposed as READ_TOOLS
@@ -35,7 +52,7 @@ const READ_TOOLS = [
     name: 'get_session_state',
     description: 'Full session snapshot: tracks (armed/monitoring/fx/takes/volume/pan), transport, markers/regions, health warnings.',
     input_schema: { type: 'object', properties: {} },
-    execute: async (bridge) => buildSessionContext(bridge)
+    execute: async (bridge) => sessionStateForAgent(await buildSessionContext(bridge))
   },
   {
     name: 'list_takes',
@@ -397,4 +414,4 @@ function buildTools() {
   return { tools, byName };
 }
 
-module.exports = { buildTools, EXCLUDED };
+module.exports = { buildTools, EXCLUDED, sessionStateForAgent };
