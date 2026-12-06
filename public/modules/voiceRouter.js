@@ -500,6 +500,14 @@ window.SessionPilot.VoiceRouter = (() => {
 
     const text = normalizeText(transcript);
 
+    // A stated preference ("remember that I comp then tune", "my hook workflow is comp
+    // then tune", "I punch in by region") is saved by the server, not run as a command.
+    if (/^(?:please )?remember that\b/.test(text) ||
+        /\bmy (?:hook|chorus) workflow is\b/.test(text) ||
+        /\bi punch in by (?:region|track)\b/.test(text)) {
+      return { kind: 'fallback' };
+    }
+
     if (/^(select|focus|highlight)\b/.test(text)) {
       const target = normalizeText(spokenTrackNumbers(text)).replace(/^(select|focus|highlight)\b/, '').trim();
       const resolvedTrack = resolveTrackReference(target);

@@ -588,16 +588,119 @@ test('a track named for an effect is still a track ("Reverb Return")', async () 
   assert.strictEqual((r.proposedActions || []).find((a) => a.type === 'setTrackVolume').args.trackIndex, 8);
 });
 
-test('README example "set threshold to -20 on the compressor" sets the plugin parameter', async () => {
+test('"set threshold to -20 on the compressor" is a plugin setting, and a dB figure is not passed off as done', async () => {
   const ai = require('../server/services/aiOrchestrator');
   assert.strictEqual(ai.classifyIntent('set threshold to -20 on the compressor').intent, 'set_fx_parameter');
   assert.strictEqual(ai.classifyIntent('set the ratio to 4').intent, 'set_fx_parameter');
   await userProfile.updateField('assistantMode', 'default');
   markIntakeComplete('s-fxp');
   const bridge = new MockBridge();
-  const r = await orchestrator.processMessage(bridge, 'set threshold to -20 on the compressor', { sessionId: 's-fxp' });
-  assert.ok((r.proposedActions || []).some((a) => a.type === 'setFxParameter'), JSON.stringify(r.proposedActions));
-  assert.match((await orchestrator.processMessage(bridge, 'lower the reverb on the vocal', { sessionId: 's-fxp' })).message, /set threshold to -20 on the compressor/);
+  // The mock's ReaComp takes Threshold from 0 to 1, as most plugins do in REAPER.
+  for (const said of ['set threshold to -20 on the compressor', 'set the ratio to 4']) {
+    const r = await orchestrator.processMessage(bridge, said, { sessionId: 's-fxp' });
+    assert.deepStrictEqual(r.proposedActions || [], [], said);
+    assert.match(r.message, /haven't changed anything/, said);
+    assert.match(r.message, /ReaComp's "(Threshold|Ratio)"/, said);
+    assert.match(r.message, /0 to 1/, said);
+  }
+  assert.match((await orchestrator.processMessage(bridge, 'lower the reverb on the vocal', { sessionId: 's-fxp' })).message, /set mix to 0\.5 on the delay/);
+});
+
+test('a plugin setting in range is resolved to the plugin and parameter indexes the bridge needs', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-fxp2');
+  const bridge = new MockBridge();
+  const r = await orchestrator.processMessage(bridge, 'set mix to 0.5 on the delay', { sessionId: 's-fxp2' });
+  const action = (r.proposedActions || []).find((a) => a.type === 'setFxParameter');
+  assert.ok(action, JSON.stringify(r.proposedActions));
+  // Lead Vocal (index 4) has ReaEQ, ReaComp, ReaDelay; Mix is ReaDelay's third setting.
+  assert.deepStrictEqual(
+    { trackIndex: action.args.trackIndex, fxIndex: action.args.fxIndex, paramIndex: action.args.paramIndex, value: action.args.value },
+    { trackIndex: 4, fxIndex: 2, paramIndex: 2, value: 0.5 }
+  );
+  const done = await bridge.setFxParameter({ trackId: bridge._tracks[4].id, fxIndex: 2, paramIndex: 2, value: 0.5 });
+  assert.strictEqual(done.ok, true);
+  assert.strictEqual(done.data.paramName, 'Mix');
+});
+
+test('a plugin or setting that is not there, or is ambiguous, gets a plain reply and no action', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-fxp3');
+  const bridge = new MockBridge();
+  const cases = [
+    ['set threshold to 0.4 on the limiter', /couldn't find a plugin matching "limiter"/],
+    ['set the drive to 0.4 on the compressor', /couldn't find a "drive" setting on ReaComp/],
+    ['set the gain to 0.5', /More than one setting matches "gain"/],
+    // "gain" contains "in" and "resonance" contains "on": neither names a plugin.
+    ['set the resonance to 0.5', /couldn't find a "resonance" setting on the plugins on "Lead Vocal"/]
+  ];
+  for (const [said, reply] of cases) {
+    const r = await orchestrator.processMessage(bridge, said, { sessionId: 's-fxp3' });
+    assert.deepStrictEqual(r.proposedActions || [], [], said);
+    assert.match(r.message, reply, said);
+  }
+});
+
+test('the mock bridge refuses a setFxParameter the REAPER script would refuse', async () => {
+  const bridge = new MockBridge();
+  const trackId = bridge._tracks[4].id;
+  const noIndex = await bridge.setFxParameter({ trackId, value: -20 });
+  assert.strictEqual(noIndex.ok, false);
+  assert.match(noIndex.errors[0], /paramIndex is required/);
+  assert.strictEqual((await bridge.setFxParameter({ trackId, fxIndex: 9, paramIndex: 0, value: 0.5 })).ok, false);
+});
+
+test('preferences from the README are saved, not run as commands', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-pref');
+  const bridge = new MockBridge();
+  const wet = await orchestrator.processMessage(bridge, 'I prefer tracking wet', { sessionId: 's-pref' });
+  assert.deepStrictEqual(wet.proposedActions || [], []);
+  assert.match(wet.message, /track style: "wet"/);
+  const hook = await orchestrator.processMessage(bridge, 'My hook workflow is comp then tune', { sessionId: 's-pref' });
+  assert.deepStrictEqual(hook.proposedActions || [], []);
+  assert.match(hook.message, /hook workflow: "comp then tune"/);
+  const profile = await userProfile.load();
+  assert.strictEqual(profile.preferredTrackStyle, 'wet');
+  assert.strictEqual(profile.hookWorkflow, 'comp then tune');
+  // The commands those words belong to still run.
+  assert.strictEqual(ai.classifyIntent('comp takes').intent, 'comp_takes');
+  assert.strictEqual(ai.classifyIntent('comp the takes then tune').intent, 'comp_takes');
+  // "Remember that ..." is a note to save even when it contains a command word.
+  const note = await orchestrator.processMessage(bridge, 'Remember that I comp then tune', { sessionId: 's-pref' });
+  assert.deepStrictEqual(note.proposedActions || [], []);
+  assert.match(note.message, /I'll remember: "I comp then tune"/);
+});
+
+test('chords, scales and notes go on a new MIDI track unless a MIDI or instrument track is selected', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-midi');
+  for (const said of ['chord progression with C, Am, F, G', 'play a C major scale', 'write midi notes C4 E4 G4 B4']) {
+    // Lead Vocal, an audio track, is selected.
+    const bridge = new MockBridge();
+    const r = await orchestrator.processMessage(bridge, said, { sessionId: 's-midi' });
+    const types = (r.proposedActions || []).map((a) => a.type);
+    assert.deepStrictEqual(types, ['createMidiTrack', 'insertMidiNotes'], said);
+    assert.match(r.message, /on a new MIDI track/, said);
+    assert.doesNotMatch(r.message, /Lead Vocal/, said);
+
+    // Run the plan the way the app does: the notes follow the newly created track.
+    const vocalItems = bridge._tracks[4].itemCount;
+    const made = await bridge.createMidiTrack(r.proposedActions[0].args);
+    const selected = await bridge.getSelectedTrack();
+    assert.strictEqual(selected.data.id, made.data.id, said);
+    const written = await bridge.insertMidiNotes({ trackId: selected.data.id, notes: r.proposedActions[1].args.notes });
+    assert.strictEqual(written.data.trackId, made.data.id, said);
+    assert.strictEqual(bridge._tracks[4].itemCount, vocalItems, said);
+
+    // With the instrument track (Bass Synth) selected, the notes go there.
+    const synthBridge = new MockBridge();
+    synthBridge._tracks.forEach((t) => { t.isSelected = t.index === 1; });
+    const onSynth = await orchestrator.processMessage(synthBridge, said, { sessionId: 's-midi' });
+    assert.deepStrictEqual((onSynth.proposedActions || []).map((a) => a.type), ['insertMidiNotes'], said);
+    assert.match(onSynth.message, /on "Bass Synth"/, said);
+  }
 });
 
 test('with REAPER disconnected, commands explain instead of claiming success', async () => {

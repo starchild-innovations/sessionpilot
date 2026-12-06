@@ -258,7 +258,7 @@ const INTENT_PATTERNS = [
       /\bremember\s+that\b/i,
       /\balways\s+(?:track|use|prefer|do|record|start|keep)\b/i,
       /\bmy\s+(?:hook|chorus|punch[- ]in|naming|track)\s+(?:workflow|style|convention|format)\s+is\b/i,
-      /\bi\s+(?:prefer|like\s+to)\s+track\s+(?:dry|wet)\b/i,
+      /\bi\s+(?:prefer|like\s+to)\s+track(?:ing)?\s+(?:dry|wet)\b/i,
       /\bpunch[- ]in(?:s)?\s+by\s+(?:region|track)\b/i,
       /\bsave\s+(?:this\s+)?preference\b/i
     ],
@@ -549,17 +549,78 @@ function classifyIntent(message) {
   // a preference-like token — e.g. "scale in octave 3" stays create_scale_run.
   const { parsePreference } = require('./preferenceParser');
   const pref = parsePreference(message);
+  // A sentence that starts "remember that ..." is always something to save, whatever
+  // command words follow ("remember that I comp then tune").
+  if (pref && /^\s*(?:please\s+)?remember\s+that\b/i.test(message)) {
+    return INTENT_PATTERNS.find((e) => e.intent === 'remember_preference') || workflowMatch;
+  }
   if (pref && pref.field !== 'notes') {
     const punchCollision =
       workflowMatch &&
       (workflowMatch.intent === 'prepare_punch_in' || workflowMatch.intent === 'quick_punch_loop') &&
       pref.field === 'punchInStyle';
-    if (!workflowMatch || punchCollision) {
+    // "My hook workflow is comp then tune" states a preference; the words after
+    // "is" (comp, tune, punch...) must not start those workflows.
+    const declaredHookWorkflow =
+      pref.field === 'hookWorkflow' &&
+      /^\s*(?:remember\s+that\s+)?my\s+(?:hook|chorus)\s+workflow\s+is\b/i.test(message);
+    if (!workflowMatch || punchCollision || declaredHookWorkflow) {
       return INTENT_PATTERNS.find((e) => e.intent === 'remember_preference') || workflowMatch;
     }
   }
 
   return workflowMatch;
+}
+
+// MIDI notes belong on a MIDI or instrument track. With an audio track selected
+// (or none), plan a new MIDI track first: createMidiTrack selects the track it
+// makes, so the insertMidiNotes that follows lands there and not among audio takes.
+function midiTarget(selected, newTrackName) {
+  const track = selected && selected.ok && selected.data ? selected.data : null;
+  if (track && (track.trackType === 'midi' || track.trackType === 'instrument')) {
+    return {
+      useSelected: true,
+      trackDesc: `on "${track.name || 'Track ' + track.index}"`,
+      actions: []
+    };
+  }
+  return {
+    useSelected: false,
+    trackDesc: `on a new MIDI track ("${newTrackName}")`,
+    actions: [{
+      type: 'createMidiTrack',
+      args: { name: newTrackName },
+      label: `Create MIDI track "${newTrackName}"`,
+      requiresConfirmation: false
+    }]
+  };
+}
+
+// "the compressor" should find "ReaComp" or "VST: ReaComp (Cockos)".
+const FX_WORD_STEMS = [
+  [/^comp(?:ressor|ression)?$/, /comp/],
+  [/^(?:eq|equali[sz]er)$/, /eq/],
+  [/^(?:delay|echo)$/, /delay|echo/],
+  [/^(?:reverb|verb)$/, /verb/],
+  [/^limiter$/, /limit/],
+  [/^de-?esser$/, /de-?ess/]
+];
+function fxNameMatches(fxName, wanted) {
+  const name = String(fxName || '').toLowerCase();
+  const word = String(wanted || '').trim().toLowerCase();
+  if (!name || !word) return false;
+  if (name.includes(word)) return true;
+  const stem = FX_WORD_STEMS.find(([said]) => said.test(word));
+  return !!stem && stem[1].test(name);
+}
+
+// "threshold" should find "Thresh"; "frequency" should find "Band 1 Freq".
+const PARAM_WORD_STEMS = { threshold: 'thresh', frequency: 'freq', resonance: 'reso', feedback: 'feedb' };
+function paramNameMatches(paramName, wanted) {
+  const name = String(paramName || '').toLowerCase();
+  const word = String(wanted || '').trim().toLowerCase();
+  if (!name || !word) return false;
+  return name.includes(word) || name.includes(PARAM_WORD_STEMS[word] || word);
 }
 
 /**
@@ -878,8 +939,9 @@ function extractArgs(message, intent) {
         args.paramName = paramMatch[1];
         args.value = parseFloat(paramMatch[2]);
       }
-      // Extract FX name context: "on the compressor" or "on ReaComp"
-      const fxMatch = message.match(/(?:on|for|in)\s*(?:the\s*)?["']?([A-Za-z][A-Za-z0-9_ -]+)["']?/i);
+      // Extract FX name context: "on the compressor" or "on ReaComp". Whole words at the
+      // end of the sentence only, so the "in" in "gain" or the "on" in "resonance" don't count.
+      const fxMatch = message.match(/\b(?:on|for|in)\s+(?:the\s+|my\s+)?["']?([A-Za-z][A-Za-z0-9_ -]*?)["']?(?:\s+please)?\s*[.!?]*\s*$/i);
       if (fxMatch) args.fxName = fxMatch[1].trim();
       return args;
     }
@@ -1307,7 +1369,7 @@ async function handleDirectAction(bridge, matched, message) {
         const fxList = await bridge.listTracks();
         const fxRe = new RegExp(`\\b${fxWord}\\b`, 'i');
         const namedFor = fxList && fxList.ok && Array.isArray(fxList.data) && fxList.data.some((tr) => fxRe.test(String(tr.name || '')));
-        if (!namedFor) return buildResponse('That sounds like an effect or tone setting, not the track\'s volume. To change a plugin on the selected track, name the parameter and a value, like "set threshold to -20 on the compressor"; or adjust it in the track\'s FX window. To change the track\'s level, say something like "turn the vocal down".', [], 'advice', baseContext);
+        if (!namedFor) return buildResponse('That sounds like an effect or tone setting, not the track\'s volume. To change a plugin on the selected track, say "show me the parameters" to see its settings and their ranges, then name one with a value in that range, like "set mix to 0.5 on the delay"; or adjust it in the track\'s FX window. To change the track\'s level, say something like "turn the vocal down".', [], 'advice', baseContext);
       }
       const selected = await targetTrack(bridge, message);
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
@@ -1521,25 +1583,14 @@ async function handleDirectAction(bridge, matched, message) {
       const chordDisplay = progression.map(c => c.displayName).join(' — ');
       const totalBeats = progression.reduce((sum, c) => sum + c.durationQN, 0);
 
-      const selected = await bridge.getSelectedTrack();
-      const hasTrack = selected.ok && selected.data;
-      const trackDesc = hasTrack
-        ? `on "${selected.data.name || 'Track ' + selected.data.index}"`
-        : 'on a new MIDI track';
+      const midi = midiTarget(await bridge.getSelectedTrack(), 'Chords');
+      const trackDesc = midi.trackDesc;
 
-      const actions = [];
-      if (!hasTrack) {
-        actions.push({
-          type: 'createMidiTrack',
-          args: { name: 'Chords' },
-          label: 'Create MIDI track "Chords"',
-          requiresConfirmation: false
-        });
-      }
+      const actions = [...midi.actions];
       actions.push({
         type: 'insertMidiNotes',
         args: {
-          target: hasTrack ? 'selected' : undefined,
+          target: midi.useSelected ? 'selected' : undefined,
           notes: allNotes,
           itemName: `Chords: ${chordDisplay}`,
           startPositionQN: null
@@ -1582,23 +1633,14 @@ async function handleDirectAction(bridge, matched, message) {
       }
 
       const allNotes = musicTheory.flattenNoteSequence(scaleNotes);
-      const selected = await bridge.getSelectedTrack();
-      const hasTrack = selected.ok && selected.data;
-      const trackDesc = hasTrack ? `on "${selected.data.name}"` : 'on a new MIDI track';
+      const midi = midiTarget(await bridge.getSelectedTrack(), args.scaleName + ' Scale');
+      const trackDesc = midi.trackDesc;
 
-      const actions = [];
-      if (!hasTrack) {
-        actions.push({
-          type: 'createMidiTrack',
-          args: { name: args.scaleName + ' Scale' },
-          label: `Create MIDI track "${args.scaleName} Scale"`,
-          requiresConfirmation: false
-        });
-      }
+      const actions = [...midi.actions];
       actions.push({
         type: 'insertMidiNotes',
         args: {
-          target: hasTrack ? 'selected' : undefined,
+          target: midi.useSelected ? 'selected' : undefined,
           notes: allNotes,
           itemName: `${args.scaleName} Scale Run`
         },
@@ -1637,15 +1679,14 @@ async function handleDirectAction(bridge, matched, message) {
         );
       }
 
-      const selected = await bridge.getSelectedTrack();
-      const hasTrack = selected.ok && selected.data;
+      const midi = midiTarget(await bridge.getSelectedTrack(), 'MIDI Notes');
 
       return buildResponse(
-        `I'll write ${allNotes.length} MIDI notes: ${args.noteNames.join(', ')}.`,
-        [{
+        `I'll write ${allNotes.length} MIDI notes ${midi.trackDesc}: ${args.noteNames.join(', ')}.`,
+        [...midi.actions, {
           type: 'insertMidiNotes',
           args: {
-            target: hasTrack ? 'selected' : undefined,
+            target: midi.useSelected ? 'selected' : undefined,
             notes: allNotes,
             itemName: 'MIDI Notes'
           },
@@ -1706,7 +1747,7 @@ async function handleDirectAction(bridge, matched, message) {
       if (args.fxIndex !== undefined) {
         fxIndex = args.fxIndex;
       } else if (args.fxName) {
-        const idx = fxList.findIndex(name => name.toLowerCase().includes(args.fxName.toLowerCase()));
+        const idx = fxList.findIndex(name => fxNameMatches(name, args.fxName));
         if (idx >= 0) fxIndex = idx;
       }
       const fxName = fxList[fxIndex] || `FX ${fxIndex}`;
@@ -1731,22 +1772,77 @@ async function handleDirectAction(bridge, matched, message) {
       }
       if (!args.paramName || args.value === undefined) {
         return buildResponse(
-          "Tell me what to adjust, like \"set threshold to -20\" or \"turn the frequency to 5000\".",
+          "Tell me which setting and a value on the plugin's own scale, like \"set mix to 0.5 on the delay\". Say \"show me the parameters\" to see a plugin's settings and their ranges.",
           [], 'advice', baseContext
         );
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
+      const fxList = selected.data.fxNames || [];
+      if (fxList.length === 0) {
+        return buildResponse(`"${trackName}" has no plugins loaded, so there's no ${args.paramName} to set.`, [], 'advice', baseContext);
+      }
+      // Find the plugin and the setting by name. The bridge only takes indexes, and a
+      // name it can't find must not be reported as done.
+      let candidates = fxList.map((name, index) => ({ name, index }));
+      if (args.fxName) {
+        candidates = candidates.filter((fx) => fxNameMatches(fx.name, args.fxName));
+        if (candidates.length === 0) {
+          return buildResponse(
+            `I couldn't find a plugin matching "${args.fxName}" on "${trackName}", so nothing was changed. Its plugins are: ${fxList.join(', ')}. (Plugin settings are changed on the selected track.)`,
+            [], 'advice', baseContext
+          );
+        }
+      }
+      const hits = [];
+      for (const fx of candidates) {
+        let params = [];
+        try {
+          const paramResult = await bridge.getFxParameters({ trackId: selected.data.id, fxIndex: fx.index });
+          params = (paramResult && paramResult.ok && paramResult.data && paramResult.data.params) || [];
+        } catch (_e) { /* treated as no settings found */ }
+        params.forEach((param, position) => {
+          if (paramNameMatches(param.name, args.paramName)) {
+            hits.push({ fx, param, paramIndex: Number.isInteger(param.index) ? param.index : position });
+          }
+        });
+      }
+      if (hits.length === 0) {
+        const where = args.fxName ? candidates.map((fx) => fx.name).join(', ') : `the plugins on "${trackName}"`;
+        return buildResponse(
+          `I couldn't find a "${args.paramName}" setting on ${where}, so nothing was changed. Say "show me the parameters" to see what's there.`,
+          [], 'advice', baseContext
+        );
+      }
+      if (hits.length > 1) {
+        const names = hits.slice(0, 6).map((hit) => `${hit.fx.name}: ${hit.param.name}`).join('; ');
+        return buildResponse(
+          `More than one setting matches "${args.paramName}" on "${trackName}" (${names}), so nothing was changed. Name the plugin too, like "set ${args.paramName} to ${args.value} on the compressor", or use the plugin's window.`,
+          [], 'advice', baseContext
+        );
+      }
+      const hit = hits[0];
+      const min = Number.isFinite(hit.param.minValue) ? hit.param.minValue : 0;
+      const max = Number.isFinite(hit.param.maxValue) ? hit.param.maxValue : 1;
+      const current = hit.param.formattedValue || (Number.isFinite(hit.param.value) ? String(hit.param.value) : 'unknown');
+      if (args.value < min || args.value > max) {
+        return buildResponse(
+          `I haven't changed anything. ${hit.fx.name}'s "${hit.param.name}" on "${trackName}" is at ${current}. REAPER takes this setting on the plugin's own scale (${min} to ${max}), and I can't convert ${args.value} to that scale yet. Give a value from ${min} to ${max}, or set it in the plugin's window.`,
+          [], 'advice', baseContext
+        );
+      }
       return buildResponse(
-        `Setting ${args.paramName} to ${args.value} on "${trackName}".`,
+        `Setting ${hit.fx.name}'s "${hit.param.name}" to ${args.value} on "${trackName}". That's on the plugin's own scale (${min} to ${max}); it was at ${current}.`,
         [{
           type: 'setFxParameter',
           args: {
             trackIndex: selected.data.index,
-            fxName: args.fxName || null,
-            paramName: args.paramName,
+            fxIndex: hit.fx.index,
+            paramIndex: hit.paramIndex,
+            fxName: hit.fx.name,
+            paramName: hit.param.name,
             value: args.value
           },
-          label: `Set ${args.paramName} to ${args.value}`,
+          label: `Set ${hit.fx.name} ${hit.param.name} to ${args.value}`,
           requiresConfirmation: false
         }],
         matched.actionType,

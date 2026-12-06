@@ -289,7 +289,7 @@ With voice control enabled (Web Speech API), you can say:
 - "Chord progression with C, Am, F, G" / "Chords using C major and E minor"
 - "Play a C major scale" / "Write A minor pentatonic scale in octave 3"
 - "Write midi notes C4 E4 G4 B4"
-- "Set threshold to -20 on the compressor" / "Show me the parameters"
+- "Show me the parameters" / "Set mix to 0.5 on the delay" (plugin settings take values on the plugin's own scale, which "Show me the parameters" lists; SessionPilot does not convert dB, Hz or ms yet and says so)
 - "Save template as My Session" / "Load template Vocal Session" / "List my templates"
 - "What should I do next?" / "Now what?" / "What's the move?"
 - "I always track dry" / "My genre is hip-hop" / "Remember that I punch in by region"
@@ -382,7 +382,7 @@ Supports major, minor, pentatonic, blues, dorian, mixolydian, lydian, phrygian, 
 "insert midi notes D3 F#3 A3"
 ```
 
-Notes are written sequentially as quarter notes. If no MIDI track is selected, one is created automatically.
+Notes are written sequentially as quarter notes. Chords, scales and notes go on the selected track when it is a MIDI or instrument track; otherwise a new MIDI track is created for them.
 
 ### Options
 

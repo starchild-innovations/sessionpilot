@@ -1139,9 +1139,17 @@ class MockReaperBridge extends ReaperBridge {
     await this._simulateLatency();
     const track = this._findTrack(trackId);
     if (!track) return this._trackNotFound(trackId);
+    // Same checks as the REAPER script, so a request it would refuse isn't shown as done here.
+    const fail = (message) => this._result(false, null, [], [message], { bridgeType: BRIDGE_TYPES.MOCK });
+    if (paramIndex === undefined || paramIndex === null) return fail('paramIndex is required');
+    if (value === undefined || value === null) return fail('value is required');
+    const idx = fxIndex || 0;
+    if (!track.fxNames || idx < 0 || idx >= track.fxNames.length) return fail('FX index out of range');
+    const param = this._getMockFxParams(track.fxNames[idx])[paramIndex];
+    if (!param) return fail('Parameter index out of range');
     return this._result(true, {
-      trackId, fxIndex, paramIndex, value,
-      paramName: `Param ${paramIndex}`,
+      trackId, fxIndex: idx, paramIndex, value,
+      paramName: param.name,
       formattedValue: `${Math.round(value * 100)}%`
     }, [], [], { bridgeType: BRIDGE_TYPES.MOCK });
   }
@@ -1190,6 +1198,9 @@ class MockReaperBridge extends ReaperBridge {
       this._tracks.splice(index, 0, newTrack);
     }
     this._tracks.forEach((t, i) => { t.index = i; });
+    // Like the REAPER script: the new track becomes the only selected one, so notes
+    // written next (target "selected") land on it.
+    this._tracks.forEach((t) => { t.isSelected = t === newTrack; });
     return this._result(true, newTrack, [], [], { bridgeType: BRIDGE_TYPES.MOCK });
   }
 

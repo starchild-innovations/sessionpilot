@@ -190,3 +190,11 @@ test('spoken effect requests go to the server, not the fader', async () => {
   assert.strictEqual((await VR.route('turn down the bass')).pending.actions[0].args.trackId, 't2');
 });
 
+
+test('spoken preferences go to the server to be saved, not run as commands', async () => {
+  for (const said of ['my hook workflow is comp then tune', 'remember that I comp then tune', 'I punch in by region']) {
+    assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
+  }
+  // The commands themselves still run by voice.
+  assert.strictEqual((await VR.route('comp takes')).kind, 'execute');
+});

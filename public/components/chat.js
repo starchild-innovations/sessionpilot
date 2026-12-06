@@ -161,6 +161,11 @@ window.SessionPilot.Chat = (() => {
   }
 
   function splitChainedCommands(message) {
+    // A stated preference ("my hook workflow is comp then tune", "remember that I
+    // comp then tune") is one sentence, not two commands.
+    if (/^\s*(?:remember\s+that\b|my\s+(?:hook|chorus)\s+workflow\b)/i.test(message)) {
+      return [message.trim()];
+    }
     // Split on " then ", " and then ", ", then " for sequential commands
     return message
       .split(/\s*(?:,\s*)?(?:\band\b\s+)?then\s+/i)

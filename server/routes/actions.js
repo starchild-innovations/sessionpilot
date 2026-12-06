@@ -135,13 +135,20 @@ const DIRECT_ACTION_MAP = {
   // FX parameter control
   getFxParameters: async (bridge, args) =>
     bridge.getFxParameters({ trackId: await resolveTrackId(bridge, args), fxIndex: args.fxIndex }),
-  setFxParameter: async (bridge, args) =>
-    bridge.setFxParameter({
+  setFxParameter: async (bridge, args) => {
+    // The bridge sets a setting by its indexes. Without them nothing can change,
+    // so say so rather than passing the request on.
+    if (!Number.isInteger(args.fxIndex) || !Number.isInteger(args.paramIndex) || !Number.isFinite(args.value)) {
+      const error = 'setFxParameter needs fxIndex, paramIndex and a numeric value. Nothing was changed.';
+      return { ok: false, data: null, warnings: [], errors: [error], error };
+    }
+    return bridge.setFxParameter({
       trackId: await resolveTrackId(bridge, args),
       fxIndex: args.fxIndex,
       paramIndex: args.paramIndex,
       value: args.value
-    }),
+    });
+  },
   setFxPreset: async (bridge, args) =>
     bridge.setFxPreset({
       trackId: await resolveTrackId(bridge, args),

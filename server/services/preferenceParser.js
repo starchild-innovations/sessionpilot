@@ -3,7 +3,7 @@
 
 const PREFERENCE_PATTERNS = [
   {
-    pattern: /\b(?:always|prefer(?:s)?|like to|i\s+track)\s+track\s+(dry|wet)\b/i,
+    pattern: /\b(?:always|prefer(?:s)?|like to|i\s+track)\s+track(?:ing)?\s+(dry|wet)\b/i,
     field: 'preferredTrackStyle',
     extract: m => m[1].toLowerCase()
   },
