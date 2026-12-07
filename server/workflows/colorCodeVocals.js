@@ -9,9 +9,10 @@ const COLOR_MAP = {
 };
 
 function classifyVocalTrack(name) {
-  const lower = name.toLowerCase();
-  if (lower.includes('double') && (lower.includes('l') || lower.includes('left'))) return 'doubleLeft';
-  if (lower.includes('double') && (lower.includes('r') || lower.includes('right'))) return 'doubleRight';
+  const lower = String(name || '').toLowerCase();
+  // Whole words only: every "double" has an "l" in it.
+  if (lower.includes('double') && /\b(?:l|left)\b/.test(lower)) return 'doubleLeft';
+  if (lower.includes('double') && /\b(?:r|right)\b/.test(lower)) return 'doubleRight';
   if (lower.includes('double')) return 'doubleLeft';
   if (lower.includes('adlib')) return 'adlib';
   if (lower.includes('lead') || lower.includes('main vocal') || lower.includes('lead vocal')) return 'lead';
@@ -20,8 +21,10 @@ function classifyVocalTrack(name) {
 }
 
 function isFolderOrBus(name) {
-  const lower = name.toLowerCase();
-  return lower.includes('bus') || lower.includes('folder') || lower === 'vocals' || lower === 'vox bus';
+  // A vocal bus or folder only: "Drums Bus" is not a vocal track and keeps its colour.
+  const lower = String(name || '').toLowerCase().trim();
+  if (lower === 'vocals' || lower === 'vox') return true;
+  return /\b(?:vocals?|vox|bgv|backing vocals?)\b/.test(lower) && /\b(?:bus|folder|group)\b/.test(lower);
 }
 
 module.exports = {

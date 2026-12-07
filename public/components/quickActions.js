@@ -120,7 +120,9 @@ window.SessionPilot.QuickActions = (() => {
       args: {},
       needsConfirm: false,
       icon: '\u{1F4DD}',
-      promptForArgs: true
+      promptForArgs: true,
+      promptText: 'batch record songs: ',
+      promptHelp: 'Type the song names for **Batch Record**, e.g. "batch record songs: Intro, Verse One, Hook".'
     },
     {
       label: 'Export',
@@ -144,7 +146,8 @@ window.SessionPilot.QuickActions = (() => {
       needsConfirm: false,
       icon: '\u{1F4BE}',
       promptForArgs: true,
-      promptText: 'save session template as '
+      promptText: 'save template as ',
+      promptHelp: 'Type a name for the template, e.g. "save template as Vocal Session", then press Enter.'
     },
     {
       label: 'Undo',
@@ -211,9 +214,10 @@ window.SessionPilot.QuickActions = (() => {
     if (action.promptForArgs) {
       const chatInput = document.getElementById('chat-input');
       if (chatInput) {
-        chatInput.value = `${action.label.toLowerCase()} bars `;
+        // Each button fills in the start of its own command and says what to type.
+        chatInput.value = action.promptText || `${action.label.toLowerCase()} bars `;
         chatInput.focus();
-        State().addChatMessage('assistant', `Type the bar range for **${action.label}**, e.g. "punch loop bars 8 to 16". You can also add pre-roll like "2 beat pre-roll".`);
+        State().addChatMessage('assistant', action.promptHelp || `Type the bar range for **${action.label}**, e.g. "punch loop bars 8 to 16". You can also add pre-roll like "2 beat pre-roll".`);
       }
       return;
     }

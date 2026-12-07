@@ -313,6 +313,23 @@ const WRITE_ACTIONS = [
       lengthQN: { type: 'number' },
       itemName: { type: 'string' }
     }
+  },
+
+  // Session templates (saved on this computer)
+  {
+    type: 'saveSessionTemplate',
+    description: 'Save the current session layout (tracks, markers, regions) as a named template on this computer.',
+    properties: {
+      name: { type: 'string', description: 'Name for the template' },
+      description: { type: 'string' }
+    },
+    required: ['name']
+  },
+  {
+    type: 'loadSessionTemplate',
+    description: 'Add a saved template\'s tracks, markers and regions to the current session. The name must be one the user has saved.',
+    properties: { name: { type: 'string', description: 'Name of the saved template' } },
+    required: ['name']
   }
 ];
 

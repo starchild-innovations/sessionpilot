@@ -198,3 +198,25 @@ test('spoken preferences go to the server to be saved, not run as commands', asy
   // The commands themselves still run by voice.
   assert.strictEqual((await VR.route('comp takes')).kind, 'execute');
 });
+
+test('spoken "turn off monitoring on the lead vocal" turns it off', async () => {
+  const off = await VR.route('turn off monitoring on the lead vocal');
+  assert.strictEqual(off.pending.actions[0].type, 'toggleMonitoring');
+  assert.deepStrictEqual(off.pending.actions[0].args, { trackId: 't1', enabled: false });
+  assert.match(off.successMessage, /Disabled monitoring on "Lead Vocal"/);
+  const offBass = await VR.route('monitoring off on the bass');
+  assert.deepStrictEqual(offBass.pending.actions[0].args, { trackId: 't2', enabled: false });
+  const on = await VR.route('turn on monitoring on the bass');
+  assert.deepStrictEqual(on.pending.actions[0].args, { trackId: 't2', enabled: true });
+  const plain = await VR.route('turn monitoring on');
+  assert.deepStrictEqual(plain.pending.actions[0].args, { trackId: 't1', enabled: true });
+});
+
+test('spoken MIDI and instrument tracks go to the server, which makes the right kind', async () => {
+  for (const said of ['create a MIDI track', 'add an instrument track with ReaSynth', 'new midi track called Keys']) {
+    assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
+  }
+  const audio = await VR.route('create a track called Harmony');
+  assert.strictEqual(audio.pending.actions[0].type, 'createTrack');
+  assert.strictEqual(audio.pending.actions[0].args.name, 'Harmony');
+});

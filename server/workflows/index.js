@@ -20,6 +20,7 @@ const workflows = {
 
 module.exports = {
   workflows,
-  getWorkflow(name) { return workflows[name] || null; },
+  // Own names only: "constructor" and "toString" are not workflows.
+  getWorkflow(name) { return typeof name === 'string' && Object.hasOwn(workflows, name) ? workflows[name] : null; },
   listWorkflows() { return Object.keys(workflows).map(k => ({ name: k, description: workflows[k].description })); }
 };

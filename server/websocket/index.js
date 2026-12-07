@@ -25,7 +25,12 @@ module.exports = function setupWebSocket(server, bridge) {
     }
   }
 
-  const wss = new WebSocket.Server({ server, verifyClient: sameOrigin });
+  // The page only ever sends tiny messages ("refresh", "ping"), so refuse big frames.
+  const wss = new WebSocket.Server({ server, verifyClient: sameOrigin, maxPayload: 64 * 1024 });
+  // A server-level error (for example a failed upgrade) must not stop the app.
+  wss.on('error', (err) => {
+    console.error('WebSocket server error:', err && err.message);
+  });
 
   /**
    * Broadcast a message to all connected clients.
@@ -158,6 +163,14 @@ module.exports = function setupWebSocket(server, bridge) {
   wss.on('connection', (ws) => {
     console.log('WebSocket client connected');
     ws.isAlive = true;
+
+    // A malformed or oversized frame makes the socket emit "error". With no
+    // listener Node treats that as fatal and the whole server exits, so drop
+    // just this client instead.
+    ws.on('error', (err) => {
+      console.warn('WebSocket client error, closing it:', err && err.message);
+      try { ws.terminate(); } catch (_e) { /* already gone */ }
+    });
 
     ws.on('pong', () => {
       ws.isAlive = true;

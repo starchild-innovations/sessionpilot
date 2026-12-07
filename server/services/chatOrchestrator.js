@@ -20,26 +20,45 @@ const FAST_PATH_INTENTS = new Set([
   'undo', 'redo', 'goto_marker'
 ]);
 
-// Expands agent __workflow__ placeholders into real workflow previews; other
-// proposed action types are passed through unchanged.
+// Turns the agent's __workflow__ placeholders into something that can run.
+// A workflow's preview steps describe what it will do; they are not commands
+// to send one by one (the workflow finds its own tracks). So:
+// - a plan that is one workflow is shown as that workflow's preview and run as
+//   the workflow (context.workflow), the same as in Default mode;
+// - in a longer plan each workflow stays a single step, { type: 'runWorkflow',
+//   workflow, args }, which the page sends to the workflow route.
+// Other proposed actions are passed through unchanged.
 async function expandWorkflowActions(bridge, actions) {
+  const list = actions || [];
+  if (list.length === 1 && list[0].type === '__workflow__') {
+    const a = list[0];
+    const preview = await workflowService.previewWorkflow(bridge, a.workflow, a.args || {});
+    if (preview.ok && preview.data && (preview.data.proposedActions || []).length) {
+      return {
+        proposedActions: preview.data.proposedActions,
+        context: { workflow: a.workflow, args: a.args || {} }
+      };
+    }
+  }
   const out = [];
-  for (const a of actions || []) {
+  for (const a of list) {
     if (a.type === '__workflow__') {
       const preview = await workflowService.previewWorkflow(bridge, a.workflow, a.args || {});
-      if (preview.ok && preview.data && preview.data.proposedActions) {
-        out.push(...preview.data.proposedActions);
-      } else if (!preview.ok) {
-        // Preview failed - don't silently drop the step. Push a passthrough
-        // marker so the user still sees something in the plan; it will run
-        // through the normal workflow path on confirm (or fail visibly there).
-        out.push({ type: a.workflow, args: a.args || {}, label: 'Run workflow: ' + a.workflow });
-      }
+      const data = preview.ok && preview.data ? preview.data : null;
+      out.push({
+        type: 'runWorkflow',
+        workflow: a.workflow,
+        args: a.args || {},
+        label: 'Run workflow: ' + a.workflow,
+        description: data && data.summary ? data.summary : '',
+        riskLevel: data && data.requiresConfirmation ? 'medium' : 'low',
+        requiresConfirmation: Boolean(data && data.requiresConfirmation)
+      });
     } else {
       out.push(a);
     }
   }
-  return out;
+  return { proposedActions: out, context: {} };
 }
 
 function shouldAugmentWithPlanner(matchedIntent, extractedArgs) {
@@ -380,13 +399,13 @@ module.exports = {
       }
       if (agentResult) agentNoticeShown.delete(sessionId);
       if (agentResult) {
-        const proposedActions = await expandWorkflowActions(bridge, agentResult.proposedActions);
+        const expanded = await expandWorkflowActions(bridge, agentResult.proposedActions);
         response = createAssistantResponse({
           message: agentResult.message,
-          proposedActions,
+          proposedActions: expanded.proposedActions,
           requiresConfirmation: agentResult.requiresConfirmation,
           actionType: agentResult.requiresConfirmation ? 'needs_confirmation' : 'advice',
-          context: { route: 'agent', intent: 'agent' }
+          context: { route: 'agent', intent: 'agent', ...expanded.context }
         });
       }
     }

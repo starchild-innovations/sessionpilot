@@ -401,7 +401,10 @@ class MockReaperBridge extends ReaperBridge {
       folderDepth: 0,
       parentTrackId: parentTrackId || null,
       fxNames: [],
-      itemCount: 0
+      itemCount: 0,
+      // A new track starts at unity gain, centred, like one made in REAPER.
+      volume: 1.0,
+      pan: 0.0
     });
 
     if (index >= this._tracks.length) {
@@ -414,6 +417,8 @@ class MockReaperBridge extends ReaperBridge {
     this._tracks.forEach((t, i) => {
       t.index = i;
     });
+    // Like the REAPER script: the new track becomes the only selected one.
+    this._tracks.forEach((t) => { t.isSelected = t === newTrack; });
 
     return this._result(true, newTrack, [], [], {
       bridgeType: BRIDGE_TYPES.MOCK
@@ -556,7 +561,9 @@ class MockReaperBridge extends ReaperBridge {
       folderDepth: 1,
       parentTrackId: null,
       fxNames: [],
-      itemCount: 0
+      itemCount: 0,
+      volume: 1.0,
+      pan: 0.0
     });
 
     this._tracks.push(newFolder);
@@ -922,9 +929,16 @@ class MockReaperBridge extends ReaperBridge {
   // Markers
   // ---------------------------------------------------------------------------
 
-  async insertMarker({ position, name }) {
+  async insertMarker({ position, name, bar }) {
     await this._simulateLatency();
-    const marker = { id: uuidv4(), position, name };
+    // Like the REAPER script: a position wins, then a bar, then the cursor.
+    let at = position;
+    if ((at === undefined || at === null) && Number.isFinite(bar)) {
+      at = ((bar - 1) * 4 / this._bpm) * 60;
+    }
+    if (at === undefined || at === null) at = this._playCursor || 0;
+    const marker = { id: uuidv4(), position: at, name };
+    if (Number.isFinite(bar)) marker.bar = bar;
     this._markers.push(marker);
     return this._result(true, marker, [], [], {
       bridgeType: BRIDGE_TYPES.MOCK
@@ -1100,7 +1114,13 @@ class MockReaperBridge extends ReaperBridge {
       return this._result(false, null, [], ['FX index out of range'], { bridgeType: BRIDGE_TYPES.MOCK });
     }
     const fxName = track.fxNames[idx];
-    const mockParams = this._getMockFxParams(fxName);
+    const mockParams = this._getMockFxParams(fxName).map((param) => {
+      // A value set earlier in this session is what the plugin shows now.
+      const key = `${trackId}:${idx}:${param.index}`;
+      if (!this._fxParamValues || !(key in this._fxParamValues)) return param;
+      const value = this._fxParamValues[key];
+      return { ...param, value, formattedValue: `${Math.round(value * 100)}%` };
+    });
     return this._result(true, {
       trackId, fxIndex: idx, fxName, paramCount: mockParams.length, params: mockParams
     }, [], [], { bridgeType: BRIDGE_TYPES.MOCK });
@@ -1147,6 +1167,9 @@ class MockReaperBridge extends ReaperBridge {
     if (!track.fxNames || idx < 0 || idx >= track.fxNames.length) return fail('FX index out of range');
     const param = this._getMockFxParams(track.fxNames[idx])[paramIndex];
     if (!param) return fail('Parameter index out of range');
+    // Remember it, so "show me the parameters" lists the new value afterwards.
+    this._fxParamValues = this._fxParamValues || {};
+    this._fxParamValues[`${trackId}:${idx}:${paramIndex}`] = value;
     return this._result(true, {
       trackId, fxIndex: idx, paramIndex, value,
       paramName: param.name,
@@ -1187,6 +1210,8 @@ class MockReaperBridge extends ReaperBridge {
       parentTrackId: null,
       fxNames: instrument ? [instrument] : [],
       itemCount: 0,
+      volume: 1.0,
+      pan: 0.0,
       trackType,
       midiInput: midiChannel ? `Channel ${midiChannel}` : 'All Channels',
       instrumentPlugin: instrument || null

@@ -2,6 +2,7 @@
 // Express router for executing and previewing actions.
 
 const workflowService = require('../services/workflowService');
+const templateService = require('../services/templateService');
 const actionLog = require('../services/actionLog');
 
 // Actions/workflows that should be blocked while transport is recording
@@ -110,11 +111,18 @@ const DIRECT_ACTION_MAP = {
   goToStart: async (bridge) => bridge.goToStart(),
   goToEnd: async (bridge) => bridge.goToEnd(),
   goToMarker: async (bridge, args) => bridge.goToMarker({ name: args.name }),
-  setTrackVolume: async (bridge, args) =>
+  setTrackVolume: async (bridge, args) => {
+    // A missing or non-numeric volume ("loud") must not become 0 and silence the track.
+    const volume = numberArg(args.volume);
+    if (volume === null) return refused('setTrackVolume needs a numeric volume. Nothing was changed.');
     // REAPER's fader tops out near +12 dB (gain 4); never send more, whatever the caller asks.
-    bridge.setTrackVolume({ trackId: await resolveTrackId(bridge, args), volume: Math.max(0, Math.min(4, Number(args.volume) || 0)) }),
-  setTrackPan: async (bridge, args) =>
-    bridge.setTrackPan({ trackId: await resolveTrackId(bridge, args), pan: Math.max(-1, Math.min(1, Number(args.pan) || 0)) }),
+    return bridge.setTrackVolume({ trackId: await resolveTrackId(bridge, args), volume: Math.max(0, Math.min(4, volume)) });
+  },
+  setTrackPan: async (bridge, args) => {
+    const pan = numberArg(args.pan);
+    if (pan === null) return refused('setTrackPan needs a numeric pan from -1 to 1. Nothing was changed.');
+    return bridge.setTrackPan({ trackId: await resolveTrackId(bridge, args), pan: Math.max(-1, Math.min(1, pan)) });
+  },
   undo: async (bridge) => bridge.undo(),
   redo: async (bridge) => bridge.redo(),
   getTrackFx: async (bridge, args) =>
@@ -181,8 +189,84 @@ const DIRECT_ACTION_MAP = {
       itemName: args.itemName
     }),
   // Peak meters
-  getTrackPeaks: async (bridge) => bridge.getTrackPeaks()
+  getTrackPeaks: async (bridge) => bridge.getTrackPeaks(),
+  // Session templates (saved on this computer, in the templates folder)
+  saveSessionTemplate: async (bridge, args) => {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!name) return refused('Give the template a name. Nothing was saved.');
+    const saved = await templateService.saveTemplate(bridge, name, args.description);
+    const tracks = (saved.tracks || []).length;
+    const markers = (saved.markers || []).length;
+    return {
+      ok: true,
+      data: {
+        id: saved.id,
+        name: saved.name,
+        trackCount: tracks,
+        markerCount: markers,
+        summary: `Saved template "${saved.name}" (${tracks} track${tracks === 1 ? '' : 's'}, ${markers} marker${markers === 1 ? '' : 's'}).`
+      },
+      warnings: [],
+      errors: []
+    };
+  },
+  loadSessionTemplate: async (bridge, args) => {
+    let id = typeof args.id === 'string' ? args.id : null;
+    if (!id) {
+      const found = await templateService.findTemplateByName(args.name);
+      if (found.matches) {
+        return refused(`More than one template matches "${args.name}": ${found.matches.map((t) => `"${t.name}"`).join(', ')}. Say the full name. Nothing was loaded.`);
+      }
+      if (!found.template) return refused(`There is no saved template called "${args.name || ''}". Nothing was loaded.`);
+      id = found.template.id;
+    }
+    const loaded = await templateService.loadTemplate(bridge, id);
+    const failed = loaded.tracksFailed
+      ? ` ${loaded.tracksFailed} track${loaded.tracksFailed === 1 ? '' : 's'} could not be created.`
+      : '';
+    return {
+      ok: loaded.tracksFailed === 0 || loaded.tracksCreated > 0,
+      data: {
+        ...loaded,
+        summary: `Loaded template "${loaded.template}": created ${loaded.tracksCreated} track${loaded.tracksCreated === 1 ? '' : 's'}, ${loaded.markersCreated} marker${loaded.markersCreated === 1 ? '' : 's'} and ${loaded.regionsCreated} region${loaded.regionsCreated === 1 ? '' : 's'}.${failed}`
+      },
+      warnings: [],
+      errors: loaded.tracksFailed && !loaded.tracksCreated ? ['REAPER did not create any of the template\'s tracks.'] : []
+    };
+  }
 };
+
+// A request the route itself turns down, in the same shape a bridge failure has.
+function refused(error) {
+  return { ok: false, data: null, warnings: [], errors: [error], error };
+}
+
+// A finite number, or null. Numeric strings count ("0.5"); "loud", null and NaN don't.
+function numberArg(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+
+// The bridge reports problems as errors[]; the page reads `error`. Make sure a
+// failed result always carries a plain message there.
+function withErrorMessage(result) {
+  if (!result || result.ok !== false || result.error) return result;
+  const first = Array.isArray(result.errors) && result.errors.length ? String(result.errors[0]) : '';
+  return { ...result, error: first || 'REAPER did not confirm the change.' };
+}
+
+const NOT_CONNECTED_MESSAGE =
+  "REAPER isn't connected, so nothing was changed. Start REAPER and run the SessionPilot bridge script (see the README), then try again.";
+
+async function bridgeConnected(bridge) {
+  try {
+    const status = await bridge.getConnectionStatus();
+    return !(status && status.data && status.data.connected === false);
+  } catch (_e) {
+    return true; // can't tell: let the command itself report what happens
+  }
+}
 
 const DIRECT_ACTION_NAMES = Object.keys(DIRECT_ACTION_MAP);
 
@@ -192,7 +276,27 @@ module.exports = function createActionRoutes(bridge) {
   // POST /api/actions/execute - execute a workflow or direct bridge action
   router.post('/api/actions/execute', async (req, res) => {
     try {
-      const { workflow, actionType, args = {}, confirmed } = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { workflow, actionType, confirmed } = body;
+      const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
+
+      if (!workflow && !actionType) {
+        return res.json({ ok: false, error: 'Must provide either workflow or actionType' });
+      }
+      // Only names SessionPilot defines itself: "constructor" or "toString" are
+      // not actions, though every object has them.
+      if (workflow && (typeof workflow !== 'string' || !workflowService.listWorkflows().some((w) => w.name === workflow))) {
+        return res.json({ ok: false, error: 'Unknown workflow: ' + String(workflow).slice(0, 80) });
+      }
+      if (!workflow && (typeof actionType !== 'string' || !Object.hasOwn(DIRECT_ACTION_MAP, actionType))) {
+        return res.json({ ok: false, error: 'Unknown action type: ' + String(actionType).slice(0, 80) });
+      }
+
+      // Without REAPER nothing can change. Say so at once, instead of waiting for
+      // each step to time out and then reporting the workflow as done.
+      if (!(await bridgeConnected(bridge))) {
+        return res.json({ ok: false, error: NOT_CONNECTED_MESSAGE });
+      }
 
       // Transport-aware gating: block destructive ops while recording
       try {
@@ -228,17 +332,14 @@ module.exports = function createActionRoutes(bridge) {
           broadcast('action_executed', { workflow, args, result: result.data });
         }
 
-        return res.json(result);
+        return res.json(withErrorMessage(result));
       }
 
       // Direct action execution
       if (actionType) {
         const handler = DIRECT_ACTION_MAP[actionType];
-        if (!handler) {
-          return res.json({ ok: false, error: 'Unknown action type: ' + actionType });
-        }
 
-        const result = await handler(bridge, args);
+        const result = withErrorMessage(await handler(bridge, args));
 
         // Log execution
         actionLog.logExecution({

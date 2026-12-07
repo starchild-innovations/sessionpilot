@@ -5,7 +5,23 @@ const fs = require('fs').promises;
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 
-const TEMPLATES_DIR = path.resolve('./templates');
+const TEMPLATES_DIR = path.resolve(process.env.SESSIONPILOT_TEMPLATES_DIR || './templates');
+
+// A template id is the UUID SessionPilot gave it when it was saved. Anything else
+// (a name, "../package", an empty string) is not a template, and must never
+// become part of a file path.
+const TEMPLATE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function notFound() {
+  const err = new Error('Template not found.');
+  err.code = 'TEMPLATE_NOT_FOUND';
+  return err;
+}
+
+function templatePath(templateId) {
+  if (typeof templateId !== 'string' || !TEMPLATE_ID_RE.test(templateId)) throw notFound();
+  return path.join(TEMPLATES_DIR, `${templateId.toLowerCase()}.json`);
+}
 
 async function ensureDir() {
   try {
@@ -50,10 +66,38 @@ async function listTemplates() {
  * Get a specific template by ID.
  */
 async function getTemplate(templateId) {
+  const filePath = templatePath(templateId);
   await ensureDir();
-  const filePath = path.join(TEMPLATES_DIR, `${templateId}.json`);
-  const raw = await fs.readFile(filePath, 'utf-8');
-  return JSON.parse(raw);
+  let raw;
+  try {
+    raw = await fs.readFile(filePath, 'utf-8');
+  } catch (e) {
+    // Never pass the file system's message on: it holds the full path.
+    throw notFound();
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    throw new Error('That template file could not be read.');
+  }
+}
+
+/**
+ * Find a saved template by the name the user gave it. An exact name wins
+ * (ignoring case); otherwise a single template whose name contains the words.
+ * Returns { template } or { matches: [...] } when several fit, or {} for none.
+ */
+async function findTemplateByName(name) {
+  const wanted = String(name || '').trim().toLowerCase();
+  if (!wanted) return {};
+  const all = await listTemplates();
+  const exact = all.filter((t) => String(t.name || '').toLowerCase() === wanted);
+  if (exact.length === 1) return { template: exact[0] };
+  if (exact.length > 1) return { matches: exact };
+  const partial = all.filter((t) => String(t.name || '').toLowerCase().includes(wanted));
+  if (partial.length === 1) return { template: partial[0] };
+  if (partial.length > 1) return { matches: partial };
+  return {};
 }
 
 /**
@@ -75,8 +119,8 @@ async function saveTemplate(bridge, name, description) {
 
   const template = {
     id,
-    name: name || session.projectName || 'Untitled Template',
-    description: description || '',
+    name: String(name || session.projectName || 'Untitled Template').trim().slice(0, 100),
+    description: String(description || '').slice(0, 500),
     createdAt: new Date().toISOString(),
     bpm: session.bpm,
     sampleRate: session.sampleRate,
@@ -115,9 +159,11 @@ async function saveTemplate(bridge, name, description) {
 async function loadTemplate(bridge, templateId) {
   const template = await getTemplate(templateId);
   const results = [];
+  let markersCreated = 0;
+  let regionsCreated = 0;
 
   // Create tracks
-  for (const t of template.tracks) {
+  for (const t of (template.tracks || [])) {
     try {
       let result;
       if (t.trackType === 'midi' || t.trackType === 'instrument') {
@@ -131,7 +177,16 @@ async function loadTemplate(bridge, templateId) {
       } else {
         result = await bridge.createTrack({ name: t.name, color: t.color });
       }
-      results.push({ action: 'createTrack', name: t.name, ok: result.ok });
+      const made = !!(result && result.ok !== false);
+      results.push({ action: 'createTrack', name: t.name, ok: made });
+      // Put the saved level and pan back on the new track.
+      const newId = made && result.data && result.data.id;
+      if (newId && Number.isFinite(t.volume) && t.volume !== 1) {
+        await bridge.setTrackVolume({ trackId: newId, volume: Math.max(0, Math.min(4, t.volume)) });
+      }
+      if (newId && Number.isFinite(t.pan) && t.pan !== 0) {
+        await bridge.setTrackPan({ trackId: newId, pan: Math.max(-1, Math.min(1, t.pan)) });
+      }
     } catch (e) {
       results.push({ action: 'createTrack', name: t.name, ok: false, error: e.message });
     }
@@ -140,36 +195,52 @@ async function loadTemplate(bridge, templateId) {
   // Create markers
   for (const m of (template.markers || [])) {
     try {
-      await bridge.insertMarker({ name: m.name, position: m.position, bar: m.bar });
+      const made = await bridge.insertMarker({ name: m.name, position: m.position, bar: m.bar });
+      if (made && made.ok !== false) markersCreated += 1;
     } catch (e) { /* non-fatal */ }
   }
 
   // Create regions
   for (const r of (template.regions || [])) {
     try {
-      await bridge.createRegion({
+      const made = await bridge.createRegion({
         name: r.name, start: r.start, end: r.end,
         startBar: r.startBar, endBar: r.endBar
       });
+      if (made && made.ok !== false) regionsCreated += 1;
     } catch (e) { /* non-fatal */ }
   }
 
-  return { template: template.name, tracksCreated: results.length, results };
+  // Count what REAPER confirmed, not what was asked for.
+  const tracksCreated = results.filter((r) => r.ok).length;
+  return {
+    template: template.name,
+    tracksCreated,
+    tracksFailed: results.length - tracksCreated,
+    markersCreated,
+    regionsCreated,
+    results
+  };
 }
 
 /**
  * Delete a template.
  */
 async function deleteTemplate(templateId) {
+  const filePath = templatePath(templateId);
   await ensureDir();
-  const filePath = path.join(TEMPLATES_DIR, `${templateId}.json`);
-  await fs.unlink(filePath);
+  try {
+    await fs.unlink(filePath);
+  } catch (e) {
+    throw notFound();
+  }
   return { deleted: templateId };
 }
 
 module.exports = {
   listTemplates,
   getTemplate,
+  findTemplateByName,
   saveTemplate,
   loadTemplate,
   deleteTemplate

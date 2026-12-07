@@ -36,10 +36,10 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Transport controls (play, stop, record, pause, go-to-bar) from chat, voice, keyboard, or UI
 - Keyboard shortcuts (Space, R, Home, End, Esc)
 - Volume and pan control via voice commands, chat, or UI sliders
-- FX chain management (insert, remove, bypass, and parameter control per track)
+- Plugin management per track: list, remove, bypass, and parameter control. Loading a saved FX chain or track template works in the simulated session only; the REAPER script can't load them yet, and SessionPilot says so instead of reporting it done
 - FX parameter control with real-time sliders (EQ freq, compressor threshold, etc.)
 - MIDI/instrument track creation with automatic input routing
-- Session template system — save and restore full session configurations
+- Session templates: save a session's track layout (names, colours, levels, pan), markers and regions, and add them to another session
 - Track organization with folder management, color-coding, and rough mixing
 - Monitoring and input level diagnostics
 - Marker navigation ("go to chorus", "jump to verse 2")
@@ -147,6 +147,7 @@ npm test
 | `ANTHROPIC_API_KEY` | (none) | Optional for Default mode (enables Claude LLM fallback and AI session advisor). **Required for AI Engineer mode** — see [Assistant Modes](#assistant-modes). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Claude model for every request (planner, advisor and AI Engineer mode) |
 | `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default): built-in planners first, then Claude for messages they cannot place. `heuristic-only`: built-in planners only, no LLM in Default mode. `off`: no planners at all, only direct commands and workflows. AI Engineer mode always uses Claude when a key is set; switch back to Default mode to keep requests local. |
+| `SESSIONPILOT_TEMPLATES_DIR` | `./templates` | Folder where session templates are saved |
 | `PORT` | `3000` | Server port |
 | `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; to use it from another device (a tablet in the studio, say), set this computer's network address here, or `0.0.0.0` plus that address or name in `ALLOWED_HOSTS`. SessionPilot has no login. |
 | `ALLOWED_HOSTS` | none | Extra host names SessionPilot answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
@@ -224,16 +225,18 @@ Method signatures use JSON-schema-friendly argument objects.
 | colorCodeVocals | Color-code vocal tracks by role |
 | diagnoseMonitoringIssue | Troubleshoot "can't hear myself" |
 | diagnoseLowInputIssue | Troubleshoot low input levels |
-| setupHeadphoneMix | Set up a cue mix with reverb for vocal monitoring |
+| setupHeadphoneMix | Create a "Cue Mix" track with a send from the selected vocal track. In REAPER you add the reverb yourself for now (see below) |
 | compTakes | Review and manage vocal takes for comping |
 | roughMix | Quick rough mix with levels, panning, and bussing |
 | markSongStructure | Mark verse/chorus/bridge sections with markers and regions |
 | sessionNotes | Add timestamped session notes as markers |
 | preflightCheck | Pre-session checklist for recording readiness |
 | quickPunchLoop | Loop punch-in with pre-roll and auto-crossfade |
-| manageFxChain | Insert, remove, or bypass FX plugins on tracks |
+| manageFxChain | List, remove, or bypass FX plugins on tracks (loading an FX chain: simulated session only) |
 | batchRecording | Playlist-style multi-song recording setup with markers and regions |
 | exportBounce | Render/export mix, stems, or both |
+
+A workflow runs as a whole when you confirm it. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
 
 ## Direct Actions
 
@@ -252,6 +255,7 @@ These actions execute immediately without a workflow preview:
 | createMidiTrack | Create MIDI/instrument track with optional plugin |
 | moveTrackToFolder | Move track into a folder track |
 | insertMarker, createRegion | Markers and regions |
+| saveSessionTemplate, loadSessionTemplate | Save the session layout as a template, or add a saved one to the session |
 | insertMidiNotes | Write MIDI notes into a track (chords, scales, melodies) |
 | createMidiItem | Create an empty MIDI item on a track |
 | getFxParameters, setFxParameter, setFxPreset | FX parameter control |
@@ -392,7 +396,7 @@ Notes are written sequentially as quarter notes. Chords, scales and notes go on 
 
 ## Session Templates
 
-Save and restore full session configurations (tracks, markers, regions):
+Save a session's layout and add it to another session:
 
 ```
 "save template as My Vocal Session"
@@ -400,7 +404,7 @@ Save and restore full session configurations (tracks, markers, regions):
 "load template My Vocal Session"
 ```
 
-Templates are stored as JSON files in the `templates/` directory.
+Templates are stored as JSON files in the `templates/` directory. A template holds each track's name, colour, type, level and pan, plus the markers and regions. It does not hold effect plugins, routing or audio (an instrument track keeps its instrument). Loading a template adds its tracks, markers and regions to the session that is open; it does not replace what is there.
 
 ## Command Chaining
 

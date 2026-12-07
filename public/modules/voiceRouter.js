@@ -584,7 +584,9 @@ window.SessionPilot.VoiceRouter = (() => {
     }
 
     if (/\bmonitor(?:ing)?\b/.test(text)) {
-      const enable = /\b(on|enable|start)\b/.test(text) || !/\b(off|disable|stop)\b/.test(text);
+      // "turn off monitoring on the lead vocal": the "on" there belongs to "on the
+      // lead vocal", so off/disable/stop always wins (the same rule as typed chat).
+      const enable = !/\b(off|disable|stop)\b/.test(text);
       return routeTrackControl(text, {
         pattern: /\b(?:turn|set)?\s*monitor(?:ing)?(?:\s*(on|off))?\b/,
         actionType: 'toggleMonitoring',
@@ -784,6 +786,11 @@ window.SessionPilot.VoiceRouter = (() => {
     }
 
     if (/^(create|add|new)\b/.test(text) && /\btrack\b/.test(text)) {
+      // "create a MIDI track", "add an instrument track with ReaSynth": the server
+      // makes the right kind of track; here it would become a plain audio track.
+      if (/\b(midi|instrument|synth)\b/.test(text)) {
+        return { kind: 'fallback' };
+      }
       const trackName = extractTrackNameForCreate(transcript);
       return {
         kind: 'execute',

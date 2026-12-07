@@ -15,7 +15,10 @@ const INTENT_PATTERNS = [
   },
   {
     patterns: [/lead.*double.*adlib/i, /vocal\s*stack/i, /doubles?\s*(and|&)\s*adlib/i, /full\s*vocal/i, /set\s*up.*(lead|double|adlib)/i, /make.*(lead|double|adlib)/i],
-    intent: 'setup_vocal_stack', workflow: 'setupLeadDoubleAdlib', actionType: 'needs_confirmation'
+    intent: 'setup_vocal_stack', workflow: 'setupLeadDoubleAdlib', actionType: 'needs_confirmation',
+    // "make the adlibs quieter", "make the lead louder": a level or pan change for a
+    // track that exists, not a request to build a new stack
+    skipIf: (message) => /\b(?:quieter|louder|softer|loud|quiet|up|down|left|right|cent(?:er|re)|mute|unmute|solo|unsolo|pan|db|decibels?|percent)\b|%/i.test(message) && !/\b(?:set\s*up|setup|create|build|stack|new|add)\b/i.test(message)
   },
   // Quick punch loop (must be before preparePunchIn so "loop punch" matches here)
   {
@@ -69,7 +72,9 @@ const INTENT_PATTERNS = [
   // Rough mix
   {
     patterns: [/rough\s*mix/i, /quick\s*mix/i, /balance.*vocals?/i, /pan.*double/i, /set.*levels?/i, /level.*vocal/i, /mix\s*it\s*quick/i],
-    intent: 'rough_mix', workflow: 'roughMix', actionType: 'needs_confirmation'
+    intent: 'rough_mix', workflow: 'roughMix', actionType: 'needs_confirmation',
+    // "pan the double l left", "pan double r 30% right": one track's pan
+    skipIf: (message) => /^\s*(?:please\s+)?pan\b/i.test(message) && /\b(?:left|right|cent(?:er|re)|middle)\b/i.test(message) && !/\b(?:doubles|mix|vocals|levels?)\b/i.test(message)
   },
 
   // Mark song structure
@@ -163,7 +168,9 @@ const INTENT_PATTERNS = [
   },
   {
     patterns: [/\bgo\s*to\s*bar\s*(\d+)\b/i, /\bjump\s*to\s*bar\s*(\d+)\b/i, /\bbar\s*(\d+)\b/i],
-    intent: 'transport_goto_bar', actionType: 'safe_action'
+    intent: 'transport_goto_bar', actionType: 'safe_action',
+    // "add a marker at bar 12", "drop a marker on bar 9": a marker, not a cursor move
+    skipIf: (message) => /\b(?:marker|bookmark)\b/i.test(message) && !/\b(?:go|jump)\s*to\b/i.test(message)
   },
   // Marker navigation ("go to chorus", "jump to verse 2")
   {
@@ -233,7 +240,7 @@ const INTENT_PATTERNS = [
   // Simple track actions
   // Arm/disarm — \barm\b avoids matching inside "disarm"/"unarm"
   { patterns: [/^\s*(?:please\s+)?(?:select|focus|highlight)\s+(?:the\s+|my\s+|track\b|tracks\b|[a-z0-9])/i], intent: 'select_track', actionType: 'safe_action' },
-  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|tracks?\b|\d+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
+  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|tracks?\b|\d+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i, /^\s*(?:please\s+)?arm\s+[a-z][a-z0-9 ]*[.!]?\s*$/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
   { patterns: [/\bdisarm/i, /\bun-?arm/i, /record[- ]?disable/i], intent: 'disarm_track', actionType: 'safe_action' },
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
   { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i], intent: 'mute_track', actionType: 'safe_action' },
@@ -318,6 +325,9 @@ function trackAliases(track) {
   if (name.includes('lead') && /vocal|vox/.test(name)) ['lead', 'lead vocal', 'main vocal', 'main vox', 'lead vox', 'vox'].forEach((a) => aliases.add(a));
   if (/adlib|ad lib/.test(name)) ['adlib', 'adlibs', 'ad lib', 'ad libs'].forEach((a) => aliases.add(a));
   if (name.includes('cue mix')) ['cue mix', 'headphone mix', 'headphones'].forEach((a) => aliases.add(a));
+  // "Vocal Double L" is also "double l" (two words or more, so "Vocal Bus" doesn't become "bus")
+  const withoutVocal = name.replace(/^(?:vocal|vox)\s+/, '');
+  if (withoutVocal !== name && withoutVocal.split(/\s+/).length >= 2) aliases.add(withoutVocal);
   return [...aliases].filter((a) => a.length > 2 && !GENERIC_TRACK_WORDS.has(a));
 }
 
@@ -661,12 +671,17 @@ function extractArgs(message, intent) {
     }
 
     case 'insert_marker': {
+      // "at bar 12" / "on bar 12" says where; it is not part of the name
+      const out = {};
+      const barMatch = message.match(/\b(?:at|on|to)\s+bar\s*(\d+)\b/i);
+      if (barMatch && parseInt(barMatch[1], 10) >= 1) out.bar = parseInt(barMatch[1], 10);
+      const text = message.replace(/\s*\b(?:at|on|to)\s+bar\s*\d+\b/i, '').replace(/\s*\b(?:here|at\s+the\s+cursor)\b/i, '').trim();
       // Extract marker name
-      const namedMatch = message.match(/marker\s*(?:called|named|:)?\s*["'](.+?)["']/i);
-      if (namedMatch) return { name: namedMatch[1] };
-      const labelMatch = message.match(/(?:drop\s*(?:a\s*)?)?marker\s+(.+)/i);
-      if (labelMatch) return { name: labelMatch[1].trim() };
-      return {};
+      const namedMatch = text.match(/marker\s*(?:called|named|:)?\s*["'](.+?)["']/i);
+      if (namedMatch) return { ...out, name: namedMatch[1] };
+      const labelMatch = text.match(/(?:drop\s*(?:a\s*)?)?marker\s+(?:called\s+|named\s+)?(.+)/i);
+      if (labelMatch && labelMatch[1].trim()) return { ...out, name: labelMatch[1].trim() };
+      return out;
     }
 
     case 'mark_song_structure': {
@@ -764,7 +779,8 @@ function extractArgs(message, intent) {
       message = spokenTrackNumbers(message).replace(/\btracks?\s+\d+\b/gi, 'track'); // "track 2" is a name, not an amount
       // Parse pan like "pan left", "pan right", "pan center", "pan -0.5", "pan 50% left"
       const after = message.match(/\b(left|right)\s*(\d+)\s*(?:%|percent)/i); // "left 30%"
-      const pctPanMatch = message.match(/(\d+)\s*%?\s*(left|right)/i) || (after && [after[0], after[2], after[1]]);
+      // "30% left", "30 percent right", "30 left"
+      const pctPanMatch = message.match(/(\d+)\s*(?:%|percent\b)?\s*(?:to\s+the\s+)?(left|right)/i) || (after && [after[0], after[2], after[1]]);
       if (pctPanMatch) {
         const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
         return { pan: pctPanMatch[2].toLowerCase() === 'left' ? -val : val };
@@ -836,7 +852,9 @@ function extractArgs(message, intent) {
         .replace(/\b(?:with|in|as|using)\s+(?:whole|half|quarter|eighth|sixteenth)\s*notes?\b/gi, ' ')
         .replace(/\b(?:whole|half|quarter|eighth|sixteenth)\s*notes?\b/gi, ' ')
         .replace(/\b\d+\s*beats?\s*(?:per|each)?\b/gi, ' ')
-        .replace(/\b(?:soft|loud|velocity\s+\d+)\b/gi, ' ');
+        .replace(/\b(?:soft|loud|velocity\s+\d+)\b/gi, ' ')
+        // "in octave 3" is read separately below; it is not part of the last chord's name
+        .replace(/[,\s]*\b(?:in|at|on)?\s*(?:the\s+)?octave\s*\d\b/gi, ' ');
       // Extract chord names: prefer "with/using" as delimiter, fall back to "chords:" or generic
       const withMatch = chordText.match(/(?:with|using)\s+(.+)/i);
       const colonMatch = !withMatch && chordText.match(/(?:chords?|progression)\s*[:]\s*(.+)/i);
@@ -1076,7 +1094,11 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'toggle_monitoring': {
-      const selected = await bridge.getSelectedTrack();
+      // "turn off monitoring on the adlibs": the named track, not the selected one.
+      const selected = await targetTrack(bridge, String(message || '').replace(/\b(?:switch|start|stop|input|record(?:ing)?)\b/gi, ' '));
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) {
+        return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      }
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll toggle its input monitoring.", [], 'advice', baseContext);
       }
@@ -1209,7 +1231,11 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'duplicate_track': {
-      const selected = await bridge.getSelectedTrack();
+      // "duplicate the adlibs": the named track, not the selected one.
+      const selected = await targetTrack(bridge, String(message || '').replace(/\b(?:duplicate|copy|clone|make|once|again|for\s+me)\b/gi, ' '));
+      if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) {
+        return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
+      }
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to duplicate first.", [], 'advice', baseContext);
       }
@@ -1229,12 +1255,13 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'insert_marker': {
       const markerName = args.name || 'Marker';
+      const atBar = Number.isFinite(args.bar);
       return buildResponse(
-        `I'll drop a marker called "${markerName}" at the current cursor position.`,
+        `I'll drop a marker called "${markerName}" at ${atBar ? `bar ${args.bar}` : 'the current cursor position'}.`,
         [{
           type: 'insertMarker',
-          args: { name: markerName },
-          label: `Insert marker "${markerName}" at cursor`,
+          args: atBar ? { name: markerName, bar: args.bar } : { name: markerName },
+          label: `Insert marker "${markerName}" at ${atBar ? `bar ${args.bar}` : 'cursor'}`,
           requiresConfirmation: false
         }],
         matched.actionType,
@@ -1878,12 +1905,25 @@ async function handleDirectAction(bridge, matched, message) {
           [], 'advice', baseContext
         );
       }
+      const found = await require('./templateService').findTemplateByName(args.name);
+      if (found.matches) {
+        return buildResponse(
+          `More than one template matches "${args.name}": ${found.matches.map((t) => `"${t.name}"`).join(', ')}. Say the full name.`,
+          [], 'advice', baseContext
+        );
+      }
+      if (!found.template) {
+        return buildResponse(
+          `I don't see a saved template called "${args.name}". Say "list my templates" to see what's saved.`,
+          [], 'advice', baseContext
+        );
+      }
       return buildResponse(
-        `I'll load the "${args.name}" template. This will create tracks, markers, and regions from the template.`,
+        `I'll load the "${found.template.name}" template. This adds its ${found.template.trackCount} track${found.template.trackCount === 1 ? '' : 's'} and its markers and regions to the current session.`,
         [{
           type: 'loadSessionTemplate',
-          args: { name: args.name },
-          label: `Load template "${args.name}"`,
+          args: { id: found.template.id, name: found.template.name },
+          label: `Load template "${found.template.name}"`,
           requiresConfirmation: true
         }],
         'needs_confirmation',
@@ -1974,6 +2014,14 @@ module.exports = {
         }
       }
       const args = extractArgs(message, matched.intent);
+      // A punch loop needs a start and an end bar. Without them, ask: never show
+      // a plan for "bars undefined-undefined". (A plain punch-in has its own default.)
+      if (matched.intent === 'quick_punch_loop' && !(Number.isFinite(args.startBar) && Number.isFinite(args.endBar))) {
+        return buildResponse(
+          'Which bars should I loop? Say the range, like "punch loop bars 8 to 16".',
+          [], 'advice', { route: 'rule_based', intent: matched.intent }
+        );
+      }
       const preview = await workflowService.previewWorkflow(bridge, matched.workflow, args);
       if (!preview.ok) {
         return buildResponse(`Had trouble with that: ${preview.error}`, [], 'advice');

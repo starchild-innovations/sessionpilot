@@ -126,11 +126,19 @@ window.SessionPilot.Chat = (() => {
 
           if (options.autoExecuteSafeActions && !requiresConfirmation) {
             const label = (pending.context && (pending.context.workflow || pending.context.actionType)) || 'Voice command';
-            if (pending.isPlan) {
+            if (pending.isPlan && !(pending.context && pending.context.workflow)) {
               // Run every step in order via the sequential plan executor so
-              // steps after the first aren't silently dropped.
-              await window.SessionPilot.ActionQueue.executePlan(pending.actions, { label });
+              // steps after the first aren't silently dropped. (A workflow's
+              // steps are a preview; the workflow itself runs below.)
+              const planResult = await window.SessionPilot.ActionQueue.executePlan(pending.actions, { label });
               State().set('pendingActions', []);
+              if (planResult && planResult.ok === false) {
+                const failedStep = typeof planResult.failedAt === 'number' ? planResult.failedAt + 1 : '?';
+                State().addChatMessage(
+                  'assistant',
+                  `Stopped at step ${failedStep} of ${pending.actions.length}: ${planResult.error || 'unknown error'}`
+                );
+              }
             } else {
               await PendingActions().execute(pending, { label });
             }

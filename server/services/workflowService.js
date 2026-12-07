@@ -4,6 +4,53 @@
 const { getWorkflow, listWorkflows } = require('../workflows');
 const actionLog = require('./actionLog');
 
+// Wraps a bridge so a workflow's failed calls are recorded. A call fails when it
+// returns ok:false or throws. When REAPER stops answering (a timeout, or the
+// command could not be written), the calls after it are not sent at all: waiting
+// out one timeout per step helps nobody, and half of a workflow should not keep
+// landing in a session that has gone away.
+const GONE_AWAY_RE = /timed out|failed to write command|not connected/i;
+function watchBridge(bridge) {
+  const state = { problems: [], stopped: false };
+  const proxy = new Proxy(bridge, {
+    get(target, prop) {
+      const value = target[prop];
+      if (typeof value !== 'function' || typeof prop !== 'string' || prop.startsWith('_') || prop === 'constructor') {
+        return value;
+      }
+      return async (...callArgs) => {
+        if (state.stopped) {
+          return { ok: false, data: null, warnings: [], errors: ['Not run: REAPER stopped answering at an earlier step.'] };
+        }
+        let result;
+        try {
+          result = await value.apply(target, callArgs);
+        } catch (err) {
+          const message = (err && err.message) || 'failed';
+          state.problems.push({ method: prop, error: message });
+          if (GONE_AWAY_RE.test(message)) state.stopped = true;
+          throw err;
+        }
+        if (result && result.ok === false) {
+          const message = String((Array.isArray(result.errors) && result.errors[0]) || result.error || 'REAPER did not confirm it');
+          const goneAway = GONE_AWAY_RE.test(message);
+          // A read that comes back empty ("no takes", "track not found") is something
+          // workflows already handle; only a change that failed, or REAPER going
+          // away, makes the workflow's result untrue.
+          if (goneAway || !/^(?:get|list|ping)/.test(prop)) state.problems.push({ method: prop, error: message });
+          if (goneAway) state.stopped = true;
+        }
+        return result;
+      };
+    }
+  });
+  return {
+    bridge: proxy,
+    get problems() { return state.problems; },
+    get stopped() { return state.stopped; }
+  };
+}
+
 module.exports = {
   async previewWorkflow(bridge, workflowName, args = {}) {
     const wf = getWorkflow(workflowName);
@@ -24,7 +71,12 @@ module.exports = {
       options.onProgress({ workflow: workflowName, phase: 'start', totalSteps, step: 0 });
     }
 
-    const result = await wf.execute(bridge, args);
+    // Watch every bridge call the workflow makes, so a step REAPER refused or
+    // never answered is reported instead of the workflow's usual "done" summary.
+    const watched = watchBridge(bridge);
+    const result = await wf.execute(watched.bridge, args);
+    const handled = new Set((result && result.handledFailures) || []);
+    const problems = watched.problems.filter((p) => !handled.has(p.method));
 
     // Log each executed action and emit step progress
     if (result.executedActions) {
@@ -46,6 +98,14 @@ module.exports = {
     // Emit completion
     if (options.onProgress) {
       options.onProgress({ workflow: workflowName, phase: 'done' });
+    }
+
+    if (problems.length) {
+      const first = problems[0];
+      const error = watched.stopped
+        ? `REAPER stopped answering at "${first.method}" (${first.error}), so the rest of "${workflowName}" was not run. Check that REAPER and the bridge script are running, look at what was changed, then try again.`
+        : `"${workflowName}" was only partly done: ${problems.length} step${problems.length === 1 ? '' : 's'} did not work. First problem: ${first.method}: ${first.error}`;
+      return { ok: false, error, errors: problems.map((p) => `${p.method}: ${p.error}`), data: result };
     }
 
     return { ok: true, data: result };

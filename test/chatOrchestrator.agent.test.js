@@ -4,6 +4,8 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
 process.env.USER_PROFILE_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sp-')), 'p.json');
+// Templates go to a temp folder too, never the project's own templates folder.
+process.env.SESSIONPILOT_TEMPLATES_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sp-tpl-')), 'templates');
 
 const MockBridge = require('../server/bridge/MockReaperBridge');
 const userProfile = require('../server/services/userProfile');
@@ -715,3 +717,144 @@ test('with REAPER disconnected, commands explain instead of claiming success', a
   assert.doesNotMatch(q.message, /REAPER isn't connected, so I can't do that/);
 });
 
+
+test('typed commands act on the track that was named, not the selected one', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r64');
+  const bridge = new MockBridge();
+  const tracks = (await bridge.listTracks()).data;
+  const index = (name) => tracks.find((t) => t.name === name).index;
+  const first = async (said) => {
+    const r = await orchestrator.processMessage(bridge, said, { sessionId: 's-r64' });
+    return { r, a: (r.proposedActions || [])[0] };
+  };
+
+  let got = await first('duplicate the adlibs');
+  assert.strictEqual(got.a.type, 'duplicateTrack');
+  assert.strictEqual(got.a.args.trackIndex, index('Adlibs'));
+  got = await first('duplicate this track');
+  assert.strictEqual(got.a.args.trackIndex, index('Lead Vocal'));
+  got = await first('duplicate the kick');
+  assert.ok(!got.a, 'no action for a track that does not exist');
+  assert.match(got.r.message, /don't see a track called "kick"/);
+
+  got = await first('turn off monitoring on the adlibs');
+  assert.strictEqual(got.a.type, 'toggleMonitoring');
+  assert.deepStrictEqual(got.a.args, { trackIndex: index('Adlibs'), enabled: false });
+  got = await first('turn on monitoring');
+  assert.deepStrictEqual(got.a.args, { trackIndex: index('Lead Vocal'), enabled: true });
+
+  // A level change for a track that exists is not a request for a new vocal stack.
+  got = await first('make the adlibs quieter');
+  assert.strictEqual(got.a.type, 'setTrackVolume');
+  assert.strictEqual(got.a.args.trackIndex, index('Adlibs'));
+  assert.ok(Math.abs(got.a.args.volume - 0.9) < 1e-9);
+  got = await first('set up doubles and adlibs');
+  assert.strictEqual(got.r.context.workflow, 'setupLeadDoubleAdlib');
+
+  got = await first('pan the adlibs 30 percent right');
+  assert.deepStrictEqual(got.a.args, { trackIndex: index('Adlibs'), pan: 0.3 });
+
+  // One track's pan is not a rough mix; the whole-mix phrases still are.
+  got = await first('pan the double l left');
+  assert.strictEqual(got.a.type, 'setTrackPan');
+  assert.strictEqual(got.a.args.trackIndex, index('Vocal Double L'));
+  got = await first('rough mix');
+  assert.strictEqual(got.r.context.workflow, 'roughMix');
+  got = await first('pan the doubles wide');
+  assert.strictEqual(got.r.context.workflow, 'roughMix');
+
+  got = await first('Arm adlibs');
+  assert.strictEqual(got.a.type, 'armTrack');
+  assert.strictEqual(got.a.args.trackIndex, index('Adlibs'));
+});
+
+test('a marker at a bar is a marker there; a loop with no bars asks for them', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r64b');
+  const bridge = new MockBridge();
+  const say = (said) => orchestrator.processMessage(bridge, said, { sessionId: 's-r64b' });
+
+  const marker = await say('add a marker at bar 12');
+  assert.strictEqual(marker.proposedActions[0].type, 'insertMarker');
+  assert.deepStrictEqual(marker.proposedActions[0].args, { name: 'Marker', bar: 12 });
+  assert.match(marker.message, /at bar 12/);
+  const named = await say('drop a marker called Hook at bar 9');
+  assert.deepStrictEqual(named.proposedActions[0].args, { name: 'Hook', bar: 9 });
+  const here = await say('drop a marker Verse 2');
+  assert.deepStrictEqual(here.proposedActions[0].args, { name: 'Verse 2' });
+  const go = await say('go to bar 12');
+  assert.strictEqual(go.proposedActions[0].type, 'goToPosition');
+
+  const loop = await say('start a loop record');
+  assert.strictEqual((loop.proposedActions || []).length, 0);
+  assert.match(loop.message, /Which bars should I loop\?/);
+  assert.doesNotMatch(loop.message, /undefined/);
+  const ranged = await say('punch loop bars 8 to 16');
+  assert.strictEqual(ranged.context.workflow, 'quickPunchLoop');
+  assert.deepStrictEqual(ranged.context.args, { startBar: 8, endBar: 16 });
+});
+
+test('the README chord example with "in octave 3" resolves', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r64c');
+  const ai = require('../server/services/aiOrchestrator');
+  const args = ai.extractArgs('chords using F sharp minor and B flat major in octave 3', 'create_chord_progression');
+  assert.deepStrictEqual(args.chordNames, ['F sharp minor', 'B flat major']);
+  assert.strictEqual(args.octave, 3);
+  const r = await orchestrator.processMessage(new MockBridge(), 'chords using F sharp minor and B flat major in octave 3', { sessionId: 's-r64c' });
+  assert.deepStrictEqual((r.proposedActions || []).map((a) => a.type), ['createMidiTrack', 'insertMidiNotes']);
+  assert.doesNotMatch(r.message, /Couldn't resolve/);
+});
+
+test('templates from chat: a save is proposed, a missing one is not loaded', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r64d');
+  const bridge = new MockBridge();
+  const save = await orchestrator.processMessage(bridge, 'Save template as My Session', { sessionId: 's-r64d' });
+  assert.strictEqual(save.proposedActions[0].type, 'saveSessionTemplate');
+  assert.deepStrictEqual(save.proposedActions[0].args, { name: 'My Session' });
+  // The action route knows both template actions.
+  const { DIRECT_ACTION_NAMES } = require('../server/routes/actions');
+  assert.ok(DIRECT_ACTION_NAMES.includes('saveSessionTemplate'));
+  assert.ok(DIRECT_ACTION_NAMES.includes('loadSessionTemplate'));
+  const load = await orchestrator.processMessage(bridge, 'load template Definitely Not Saved', { sessionId: 's-r64d' });
+  assert.strictEqual((load.proposedActions || []).length, 0);
+  assert.match(load.message, /don't see a saved template called "Definitely Not Saved"/);
+});
+
+test('AI mode: one workflow runs as that workflow; in a longer plan it stays one step', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-r64e');
+  const bridge = new MockBridge();
+  const single = await orchestrator.processMessage(bridge, 'give me a rough balance however you think is best', {
+    sessionId: 's-r64e',
+    __agentOverride: async () => ({
+      message: 'Rough mix coming up.',
+      proposedActions: [{ type: '__workflow__', workflow: 'roughMix', args: {} }],
+      requiresConfirmation: true
+    })
+  });
+  // The page runs context.workflow as a whole; the steps are only shown.
+  assert.strictEqual(single.context.workflow, 'roughMix');
+  assert.ok(single.proposedActions.length > 1);
+
+  const mixed = await orchestrator.processMessage(bridge, 'add a harmony track then give me a rough balance', {
+    sessionId: 's-r64e',
+    __agentOverride: async () => ({
+      message: 'Two steps.',
+      proposedActions: [
+        { type: 'createTrack', args: { name: 'Harmony' } },
+        { type: '__workflow__', workflow: 'roughMix', args: { doublePan: 1 } }
+      ],
+      requiresConfirmation: true
+    })
+  });
+  assert.ok(!mixed.context.workflow);
+  assert.deepStrictEqual(mixed.proposedActions.map((a) => a.type), ['createTrack', 'runWorkflow']);
+  assert.strictEqual(mixed.proposedActions[1].workflow, 'roughMix');
+  assert.deepStrictEqual(mixed.proposedActions[1].args, { doublePan: 1 });
+  // None of a workflow's preview-only step types leak into the plan.
+  assert.ok(!mixed.proposedActions.some((a) => a.type === 'createSend'));
+  await userProfile.updateField('assistantMode', 'default');
+});

@@ -166,6 +166,20 @@ window.SessionPilot.ActionCards = (() => {
 
     const totalSteps = pending.actions.length;
 
+    // A workflow's steps are a preview of what the workflow will do. They are
+    // not commands to send one by one: the workflow finds its own tracks, so
+    // run it as a whole.
+    if (pending.context && pending.context.workflow) {
+      try {
+        await PendingActions().execute(pending, { label: pending.context.workflow });
+      } catch (e) {
+        console.error('Workflow execution failed:', e);
+        State().addChatMessage('assistant', 'Execution failed. Check server connection.');
+        State().set('pendingActions', []);
+      }
+      return;
+    }
+
     try {
       const result = await window.SessionPilot.ActionQueue.executePlan(pending.actions);
       State().set('pendingActions', []);
@@ -180,8 +194,8 @@ window.SessionPilot.ActionCards = (() => {
         );
       }
 
-      if (window.SessionPilot.WS && typeof window.SessionPilot.WS().refresh === 'function') {
-        window.SessionPilot.WS().refresh();
+      if (window.SessionPilot.WS && typeof window.SessionPilot.WS.refresh === 'function') {
+        window.SessionPilot.WS.refresh();
       }
     } catch (e) {
       console.error('Plan execution failed:', e);

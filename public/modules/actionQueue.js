@@ -109,7 +109,11 @@ window.SessionPilot.ActionQueue = (() => {
       const stepLabel = action.label || actionType || `Step ${i + 1}`;
 
       try {
-        const result = await API().executeAction({ actionType, args, confirmed: true });
+        // A step that names a workflow runs as that workflow, not as a direct action.
+        const payload = action.workflow
+          ? { workflow: action.workflow, args: action.args || {}, confirmed: true }
+          : { actionType, args, confirmed: true };
+        const result = await API().executeAction(payload);
         results.push(result);
 
         State().addActionLogEntry({
