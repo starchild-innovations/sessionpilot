@@ -858,3 +858,33 @@ test('AI mode: one workflow runs as that workflow; in a longer plan it stays one
   assert.ok(!mixed.proposedActions.some((a) => a.type === 'createSend'));
   await userProfile.updateField('assistantMode', 'default');
 });
+
+test('Claude requests time out after 150 seconds with one retry', () => {
+  const { CLAUDE_CLIENT_OPTIONS } = require('../server/services/claudeModel');
+  assert.strictEqual(CLAUDE_CLIENT_OPTIONS.timeout, 150000);
+  assert.strictEqual(CLAUDE_CLIENT_OPTIONS.maxRetries, 1);
+});
+
+test('AI mode that timed out does not wait on Claude again in Default mode', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-timeout');
+  const bridge = new MockBridge();
+  const planner = require('../server/services/llmPlanner');
+  const realPlan = planner.plan;
+  let plannerCalled = false;
+  planner.plan = async () => { plannerCalled = true; return null; };
+  try {
+    const timedOut = async () => {
+      const err = new Error('Request timed out.');
+      err.name = 'APIConnectionTimeoutError';
+      throw err;
+    };
+    const res = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook',
+      { sessionId: 's-timeout', __agentOverride: timedOut });
+    assert.ok(res, 'a response comes back');
+    assert.strictEqual(plannerCalled, false);
+    assert.match(res.message, /AI Engineer mode is unavailable: Claude did not answer in time/);
+  } finally {
+    planner.plan = realPlan;
+  }
+});

@@ -1,5 +1,5 @@
 const { PLAN_KINDS, validatePlan } = require('./plannerSchema');
-const { CLAUDE_MODEL } = require('./claudeModel');
+const { CLAUDE_MODEL, CLAUDE_CLIENT_OPTIONS } = require('./claudeModel');
 // Last Claude error per chat session, so one session's error is not shown in another.
 const lastLlmErrors = new Map();
 const userProfileService = require('./userProfile');
@@ -301,7 +301,7 @@ async function planWithLLM(message, context, sessionId = 'default') {
   const contextLine = `Session: "${session.projectName || 'Untitled'}" | ${(context.tracks || []).length} tracks [${tracks}] | Selected: ${selectedTrack} | Sections: ${sections || 'none'} | BPM: ${session.bpm || '?'}${profileSummary ? ` | Preferences: ${profileSummary}` : ''}`;
 
   try {
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, ...CLAUDE_CLIENT_OPTIONS });
     const response = await client.messages.create({
       model: CLAUDE_MODEL,
       max_tokens: 8000, // room for the model's thinking as well as the reply
@@ -415,7 +415,7 @@ async function planAdvisor({ message, context, sessionId = 'default' }) {
   ].filter(Boolean).join(' | ');
 
   try {
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, ...CLAUDE_CLIENT_OPTIONS });
     const response = await client.messages.create({
       model: CLAUDE_MODEL,
       max_tokens: 8000, // room for the model's thinking as well as the reply

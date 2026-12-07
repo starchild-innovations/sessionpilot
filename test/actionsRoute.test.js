@@ -169,6 +169,8 @@ test('with REAPER not connected, nothing is run and nothing is reported as done'
 test('a workflow whose steps time out is reported as failed, and the later steps are not sent', async () => {
   const b = freshBridge();
   const sent = [];
+  // A session without a "Lead Vocal", so the workflow has to create one.
+  b.listTracks = async () => ({ ok: true, data: [], warnings: [], errors: [] });
   b.createTrack = async (args) => {
     sent.push('createTrack');
     return { ok: false, data: null, warnings: [], errors: ['Command timed out after 5000ms: createTrack'] };
@@ -308,4 +310,39 @@ test('a malformed or oversized WebSocket frame drops that client and the server 
     ws.on('error', reject);
   });
   assert.strictEqual(first.type, 'initial_state');
+});
+
+test('vocal setup arms and monitors an existing "Lead Vocal" instead of adding a second one', async () => {
+  const b = freshBridge();
+  const lead = (await b.listTracks()).data.find((t) => t.name === 'Lead Vocal');
+  lead.isArmed = false;
+  lead.monitoringOn = false;
+  const countBefore = (await b.listTracks()).data.length;
+  const preview = await workflowService.previewWorkflow(b, 'setupLeadVocal', {});
+  assert.ok(!preview.data.proposedActions.some((a) => a.type === 'createTrack'), 'no new track proposed');
+  assert.match(preview.data.summary, /existing "Lead Vocal"/);
+  const result = await workflowService.executeWorkflow(b, 'setupLeadVocal', {});
+  assert.strictEqual(result.ok, true);
+  const tracks = (await b.listTracks()).data;
+  assert.strictEqual(tracks.length, countBefore);
+  assert.strictEqual(tracks.filter((t) => t.name === 'Lead Vocal').length, 1);
+  const after = tracks.find((t) => t.name === 'Lead Vocal');
+  assert.strictEqual(after.isArmed, true);
+  assert.strictEqual(after.monitoringOn, true);
+});
+
+test('vocal setup creates "Lead Vocal" when only similar names exist', async () => {
+  const b = freshBridge();
+  for (const t of (await b.listTracks()).data) {
+    if (t.name === 'Lead Vocal') t.name = 'Lead Vocal Double';
+  }
+  const countBefore = (await b.listTracks()).data.length;
+  const result = await workflowService.executeWorkflow(b, 'setupLeadVocal', {});
+  assert.strictEqual(result.ok, true);
+  const tracks = (await b.listTracks()).data;
+  assert.strictEqual(tracks.length, countBefore + 1);
+  const created = tracks.find((t) => t.name === 'Lead Vocal');
+  assert.ok(created, 'a new "Lead Vocal" track');
+  assert.strictEqual(created.isArmed, true);
+  assert.strictEqual(created.monitoringOn, true);
 });

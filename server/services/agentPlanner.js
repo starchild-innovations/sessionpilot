@@ -16,7 +16,7 @@ const { buildAgentContext } = require('./agentContext');
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch (_e) { /* optional dependency */ }
 
-const { CLAUDE_MODEL: MODEL } = require('./claudeModel');
+const { CLAUDE_MODEL: MODEL, CLAUDE_CLIENT_OPTIONS } = require('./claudeModel');
 const MAX_TURNS = 6;
 
 const AGENT_SYSTEM_PROMPT = `You are SessionPilot, an AI recording engineer embedded in the REAPER DAW, helping a solo recording artist.
@@ -39,7 +39,7 @@ function isAgentAvailable() {
 function getClient() {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || !Anthropic) return null;
-  return new Anthropic({ apiKey });
+  return new Anthropic({ apiKey, ...CLAUDE_CLIENT_OPTIONS });
 }
 
 /**

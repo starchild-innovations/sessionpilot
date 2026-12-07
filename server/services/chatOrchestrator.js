@@ -294,6 +294,11 @@ async function buildPlannerResponse(bridge, plan) {
 const agentNoticeShown = new Map();
 
 // Why Claude could not answer, in plain words.
+// The SDK names a request that ran out of time APIConnectionTimeoutError.
+function isClaudeTimeout(err) {
+  return Boolean(err) && (err.name === 'APIConnectionTimeoutError' || /timed? ?out/i.test(String(err.message || '')));
+}
+
 function claudeFailureCause(err) {
   const status = err && (err.status || err.statusCode);
   const text = String((err && err.message) || '');
@@ -303,6 +308,7 @@ function claudeFailureCause(err) {
   if (status === 400) return 'Claude rejected the request (400)';
   if (status === 429) return 'Claude is rate-limiting requests. Try again shortly';
   if (status >= 500) return 'Claude is overloaded or having an outage. Try again shortly';
+  if (isClaudeTimeout(err)) return 'Claude did not answer in time. Try again shortly';
   return 'Claude could not be reached';
 }
 
@@ -372,6 +378,9 @@ module.exports = {
     const profile = await userProfile.load();
     const isFastPath = Boolean(matchedIntent && FAST_PATH_INTENTS.has(matchedIntent.intent));
     let agentNotice = null;
+    // When AI Engineer mode has just waited out Claude, Default mode answers from
+    // its built-in rules rather than asking Claude again and waiting as long.
+    let claudeTimedOut = false;
     if (profile.assistantMode === 'ai' && !isFastPath) {
       const agentFn = options.__agentOverride || runAgent;
       // Any agent failure (no credits, bad key, outage) falls back to Default mode.
@@ -387,6 +396,7 @@ module.exports = {
         agentResult = await agentFn({ bridge, message, history: [] });
       } catch (err) {
         agentFailed = true;
+        if (isClaudeTimeout(err)) claudeTimedOut = true;
         if (!err.noKey) console.warn(`[agent] AI Engineer mode failed, using Default mode: ${err && err.message}`);
         const notice = describeAgentFailure(err);
         if (agentNoticeShown.get(sessionId) !== notice) {
@@ -413,12 +423,12 @@ module.exports = {
     if (!response && shouldAugmentWithPlanner(matchedIntent, extractedArgs)) {
       // session_advisor: try LLM advisor, fall back to heuristic
       if (matchedIntent && matchedIntent.intent === 'session_advisor') {
-        const advisorPlan = await planner.planAdvisor({ message, context: contextSnapshot, sessionId });
+        const advisorPlan = claudeTimedOut ? null : await planner.planAdvisor({ message, context: contextSnapshot, sessionId });
         if (advisorPlan) {
           plannerResponse = await buildPlannerResponse(bridge, advisorPlan);
         }
         response = plannerResponse || buildHeuristicAdvisorResponse(contextSnapshot);
-      } else {
+      } else if (!claudeTimedOut) {
         const plan = await planner.plan({
           message,
           sessionId,
