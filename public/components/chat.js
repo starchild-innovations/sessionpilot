@@ -124,7 +124,11 @@ window.SessionPilot.Chat = (() => {
             isPlan: proposedActions.length > 1
           };
 
-          if (options.autoExecuteSafeActions && !requiresConfirmation) {
+          if (typeof options.collectPending === 'function') {
+            // One part of a typed "… then …" chain: the caller gathers every
+            // part into a single plan instead of each part replacing the last.
+            options.collectPending(pending);
+          } else if (options.autoExecuteSafeActions && !requiresConfirmation) {
             const label = (pending.context && (pending.context.workflow || pending.context.actionType)) || 'Voice command';
             if (pending.isPlan && !(pending.context && pending.context.workflow)) {
               // Run every step in order via the sequential plan executor so
@@ -132,6 +136,8 @@ window.SessionPilot.Chat = (() => {
               // steps are a preview; the workflow itself runs below.)
               const planResult = await window.SessionPilot.ActionQueue.executePlan(pending.actions, { label });
               State().set('pendingActions', []);
+              // Lets a spoken chain know whether this part ran before it goes on.
+              response.clientExecuted = Boolean(planResult && planResult.ok !== false);
               if (planResult && planResult.ok === false) {
                 const failedStep = typeof planResult.failedAt === 'number' ? planResult.failedAt + 1 : '?';
                 State().addChatMessage(
@@ -140,7 +146,8 @@ window.SessionPilot.Chat = (() => {
                 );
               }
             } else {
-              await PendingActions().execute(pending, { label });
+              const result = await PendingActions().execute(pending, { label });
+              response.clientExecuted = Boolean(result && result.ok !== false);
             }
           } else {
             State().set('pendingActions', pending);
@@ -171,14 +178,117 @@ window.SessionPilot.Chat = (() => {
   function splitChainedCommands(message) {
     // A stated preference ("my hook workflow is comp then tune", "remember that I
     // comp then tune") is one sentence, not two commands.
-    if (/^\s*(?:remember\s+that\b|my\s+(?:hook|chorus)\s+workflow\b)/i.test(message)) {
+    if (/^\s*(?:(?:please\s+)?remember\s+that\b|my\s+(?:hook|chorus)\s+workflow\b)/i.test(message) ||
+        /\bmy\s+(?:hook|chorus|punch[- ]in|naming|track)\s+(?:workflow|style|convention|format)\s+is\b/i.test(message) ||
+        /\balways\s+(?:track|use|prefer|do|record|start|keep)\b/i.test(message)) {
       return [message.trim()];
     }
-    // Split on " then ", " and then ", ", then " for sequential commands
-    return message
-      .split(/\s*(?:,\s*)?(?:\band\b\s+)?then\s+/i)
+    // A question ("should I arm the track then hit record?") asks for advice. It
+    // is answered as a whole, never cut into commands.
+    const router = window.SessionPilot.VoiceRouter;
+    if (router && typeof router.isQuestion === 'function' && router.isQuestion(message)) {
+      return [message.trim()];
+    }
+    // Split on " then ", " and then ", ", then " for sequential commands. "then"
+    // must be a whole word: "lengthen the loop" is one command.
+    const parts = message
+      .split(/\s*(?:,\s*)?(?:\band\s+)?\bthen\b[\s,]+/i)
       .map(s => s.trim())
       .filter(Boolean);
+    // "Okay then, mute the drums" is one command with a lead-in, not a chain.
+    if (parts.length > 1 && /^(?:ok(?:ay)?|all\s?right|right|so|now|well|cool|great|good|yeah|yes|and|um+|uh+)[\s,.!]*$/i.test(parts[0])) {
+      parts.shift();
+    }
+    return parts;
+  }
+
+  const RISK_ORDER = { low: 0, medium: 1, high: 2 };
+
+  // What one part of a chain would run if it were confirmed on its own.
+  function planSteps(pending) {
+    const context = pending.context || {};
+    const actions = pending.actions || [];
+
+    if (context.workflow) {
+      const riskLevel = actions.reduce((worst, action) => {
+        const risk = action.riskLevel || 'low';
+        return (RISK_ORDER[risk] || 0) > (RISK_ORDER[worst] || 0) ? risk : worst;
+      }, 'low');
+      return [{
+        type: 'runWorkflow',
+        workflow: context.workflow,
+        args: context.args || {},
+        label: `Run workflow: ${context.workflow}`,
+        riskLevel
+      }];
+    }
+
+    if (actions.length > 1) {
+      return actions.slice();
+    }
+
+    const payload = PendingActions().buildExecutePayload(pending);
+    if (!payload) return [];
+    const [action] = actions;
+    return [{
+      type: payload.actionType,
+      args: payload.args,
+      label: (action && action.label) || payload.actionType,
+      description: (action && action.description) || '',
+      riskLevel: (action && action.riskLevel) || 'low'
+    }];
+  }
+
+  /**
+   * A typed "… then …" chain. Each part is sent to the server in order and its
+   * proposed action is gathered into one plan, so confirming runs every step in
+   * the order typed. A part that proposes nothing (a "which track?" reply, a
+   * question) ends the chain there: later parts are not sent, because they were
+   * meant to follow it.
+   */
+  async function sendChain(parts, fullMessage) {
+    State().addChatMessage('user', fullMessage, { source: 'text' });
+
+    const collected = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      let partPending = null;
+      try {
+        await sendMessage(parts[i], {
+          source: 'text',
+          echoUser: false,
+          collectPending: (pending) => { partPending = pending; }
+        });
+      } catch (e) {
+        break;
+      }
+
+      if (!partPending) {
+        const rest = parts.slice(i + 1);
+        if (rest.length > 0) {
+          State().addChatMessage(
+            'assistant',
+            `I stopped the chain at "${parts[i]}", so I did not go on to "${rest.join('" then "')}".`
+          );
+        }
+        break;
+      }
+      collected.push(partPending);
+    }
+
+    if (collected.length === 0) return;
+
+    if (collected.length === 1) {
+      State().set('pendingActions', collected[0]);
+      return;
+    }
+
+    const steps = collected.flatMap(planSteps);
+    State().set('pendingActions', {
+      actions: steps,
+      context: {},
+      requiresConfirmation: collected.some(pending => Boolean(pending.requiresConfirmation)),
+      isPlan: true
+    });
   }
 
   function handleSend() {
@@ -191,15 +301,11 @@ window.SessionPilot.Chat = (() => {
 
     const parts = splitChainedCommands(message);
     if (parts.length > 1) {
-      // Show user's full message, then queue each part sequentially
-      State().addChatMessage('user', message, { source: 'text' });
-      let chain = Promise.resolve();
-      for (const part of parts) {
-        chain = chain
-          .catch(() => null)
-          .then(() => sendMessage(part, { source: 'text', echoUser: false }));
-      }
-      chain.catch(() => null);
+      // Queue behind anything already being sent, like a single message.
+      sendQueue = sendQueue
+        .catch(() => null)
+        .then(() => sendChain(parts, message));
+      sendQueue.catch(() => null);
     } else {
       queueMessage(message, { source: 'text' }).catch(() => null);
     }
@@ -237,5 +343,5 @@ window.SessionPilot.Chat = (() => {
     }
   }
 
-  return { init, sendMessage: queueMessage };
+  return { init, sendMessage: queueMessage, splitChainedCommands, sendChain };
 })();

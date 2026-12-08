@@ -241,7 +241,7 @@ A workflow runs as a whole when you confirm it. If REAPER refuses a step or stop
 
 ## Direct Actions
 
-These actions execute immediately without a workflow preview:
+These actions have no workflow preview. Spoken, a safe action runs at once. Typed, it is shown as a proposed action and runs when you click **Execute All**:
 
 | Action | Description |
 |--------|-------------|
@@ -414,6 +414,8 @@ You can chain multiple commands with "then":
 - "Arm track then hit record"
 - "Go to bar 8 then hit play"
 - "Stop then go to start"
+
+Typed, a chain becomes one plan that lists every step; click **Confirm plan** and the steps run in the order you typed them. Spoken, each part runs in turn, as if you had said it on its own. Either way the chain stops at a part SessionPilot can't act on (a track it can't find, for example) and tells you what it left out. Each part is worked out before the earlier ones have run, so "create a track called Harmony then arm Harmony" stops at the second part; send that one afterwards.
 
 ## Data and AI services
 

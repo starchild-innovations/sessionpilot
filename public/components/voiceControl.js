@@ -232,51 +232,95 @@ window.SessionPilot.VoiceControl = (() => {
       return;
     }
 
+    // "arm track then hit record": each part is carried out in the order spoken,
+    // exactly as if it had been said on its own. A part that does not run (an
+    // unknown track, a question back, an action waiting for "yes") ends the
+    // chain, because the parts after it were meant to follow it. (A question is
+    // never split.)
+    const parts = Chat().splitChainedCommands(transcript);
+
+    if (parts.length > 1) {
+      for (let i = 0; i < parts.length; i += 1) {
+        const ran = await handleSpokenCommand(parts[i], { waitForServer: true });
+        if (!ran) {
+          const rest = parts.slice(i + 1);
+          if (rest.length > 0) {
+            State().addChatMessage(
+              'assistant',
+              `I stopped at "${parts[i]}", so I did not go on to "${rest.join('" then "')}".`
+            );
+          }
+          break;
+        }
+      }
+    } else {
+      await handleSpokenCommand(transcript);
+    }
+
+    setVoiceState({ transcript: '' });
+  }
+
+  /**
+   * Carries out one spoken command. Resolves true when the command ran, and
+   * false when it only produced a reply or left an action waiting for
+   * confirmation. (A single command sent on to the server is not waited for
+   * unless options.waitForServer is set.)
+   */
+  async function handleSpokenCommand(transcript, options = {}) {
     const routed = await VoiceRouter().route(transcript);
     if (routed.kind === 'ignore') {
-      setVoiceState({ transcript: '' });
-      return;
+      return false;
     }
 
     if (routed.kind === 'handled') {
       if (routed.reply) {
         State().addChatMessage('assistant', routed.reply);
       }
-      setVoiceState({ transcript: '' });
-      return;
+      return false;
     }
 
     if ((routed.kind === 'execute' || routed.kind === 'pending') && routed.pending) {
       if (routed.kind === 'execute') {
         try {
-          await PendingActions().execute(routed.pending, {
+          const result = await PendingActions().execute(routed.pending, {
             label: (routed.pending.context && (routed.pending.context.workflow || routed.pending.context.actionType)) || 'Voice command',
             successMessage: routed.successMessage
           });
+          return Boolean(result && result.ok !== false);
         } catch (error) {
           console.error('Routed voice command failed:', error);
           State().addChatMessage('assistant', 'I could not complete that command.');
+          return false;
         }
-      } else {
-        if (routed.reply) {
-          State().addChatMessage('assistant', routed.reply);
-        }
-        State().set('pendingActions', routed.pending);
       }
 
-      setVoiceState({ transcript: '' });
-      return;
+      if (routed.reply) {
+        State().addChatMessage('assistant', routed.reply);
+      }
+      State().set('pendingActions', routed.pending);
+      return false;
     }
 
-    Chat().sendMessage(transcript, {
+    const sending = Chat().sendMessage(transcript, {
       source: 'voice',
       // A spoken question never runs an action without a click.
       autoExecuteSafeActions: !routed.question
-    }).catch((error) => {
-      console.error('Voice command failed:', error);
     });
 
-    setVoiceState({ transcript: '' });
+    if (!options.waitForServer) {
+      sending.catch((error) => {
+        console.error('Voice command failed:', error);
+      });
+      return false;
+    }
+
+    try {
+      const response = await sending;
+      return Boolean(response && response.clientExecuted);
+    } catch (error) {
+      console.error('Voice command failed:', error);
+      return false;
+    }
   }
 
   function initRecognition() {

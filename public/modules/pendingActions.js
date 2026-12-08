@@ -49,7 +49,45 @@ window.SessionPilot.PendingActions = (() => {
     };
   }
 
+  // A plan of several steps that is not one workflow's preview: every step runs,
+  // in order. (Saying "yes" to such a plan used to run only its first step.)
+  function isStepPlan(pending) {
+    return Boolean(
+      pending &&
+      Array.isArray(pending.actions) &&
+      pending.actions.length > 1 &&
+      !(pending.context && pending.context.workflow)
+    );
+  }
+
+  async function executeStepPlan(pending, options = {}) {
+    const total = pending.actions.length;
+    const result = await window.SessionPilot.ActionQueue.executePlan(pending.actions, { label: options.label });
+    State().set('pendingActions', []);
+
+    if (window.SessionPilot.ConfirmModal && typeof window.SessionPilot.ConfirmModal.hide === 'function') {
+      window.SessionPilot.ConfirmModal.hide();
+    }
+
+    if (result.ok !== false) {
+      State().addChatMessage('assistant', `Done! Completed all ${total} steps of the plan.`);
+    } else {
+      const failedStep = typeof result.failedAt === 'number' ? result.failedAt + 1 : '?';
+      State().addChatMessage(
+        'assistant',
+        `Plan stopped at step ${failedStep} of ${total}: ${result.error || 'unknown error'}`
+      );
+    }
+
+    WS().refresh();
+    return result;
+  }
+
   async function execute(pending, options = {}) {
+    if (isStepPlan(pending)) {
+      return executeStepPlan(pending, options);
+    }
+
     const payload = buildExecutePayload(pending);
     if (!payload) {
       throw new Error('No executable pending action');
@@ -109,6 +147,7 @@ window.SessionPilot.PendingActions = (() => {
   return {
     extractActionArgs,
     buildExecutePayload,
+    isStepPlan,
     execute,
     cancel
   };

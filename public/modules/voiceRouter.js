@@ -257,7 +257,9 @@ window.SessionPilot.VoiceRouter = (() => {
     if (byNumber === null) { lastProblem = `There is no track ${numberSaid(targetPhrase)}.`; return null; }
 
     const bareTarget = normalizedTarget.replace(/\b(the|please|now|just|again|for me)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!bareTarget) return selectedTrack || null;
+    // "arm track", "mute the track": no track is named, so it is the selected one,
+    // as it is when typed.
+    if (!bareTarget || bareTarget === 'track') return selectedTrack || null;
     if (/^(selected|current|this|that|it)( track| one)?$/.test(bareTarget)) {
       return selectedTrack || null;
     }

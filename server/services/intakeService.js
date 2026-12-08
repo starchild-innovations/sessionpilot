@@ -33,10 +33,12 @@ function buildFirstMessage() {
  * @param {string} message - user's message
  * @param {Object|null} intake - current intake state from sessionMemory
  * @param {boolean} isCommandMessage - true if the message matched a non-advice intent
+ * @param {Object} [options]
+ * @param {boolean} [options.greeting] - true if the message is only a hello
  * @returns {{ message: string|null, newIntakeState: Object }}
  *   message = null means bypass intake and proceed to normal processing.
  */
-function handleIntakeMessage(message, intake, isCommandMessage) {
+function handleIntakeMessage(message, intake, isCommandMessage, options = {}) {
   if (!intake) {
     intake = { started: false, complete: false, answers: {}, currentQuestion: null };
   }
@@ -51,7 +53,24 @@ function handleIntakeMessage(message, intake, isCommandMessage) {
     };
   }
 
-  // First message — not a command, so start the intake flow
+  // First message, and not a command. The page opens by asking "What are we
+  // working on?", so anything but a hello is the answer to that: keep it as the
+  // goal and move on to the genre, rather than asking the same thing again.
+  if (!intake.started && !options.greeting && String(message || '').trim()) {
+    const answers = { goal: isSkipCommand(message) ? null : String(message).trim().slice(0, 150) };
+    const nextQuestion = getNextQuestion(answers);
+    return {
+      message: nextQuestion.question,
+      newIntakeState: {
+        started: true,
+        complete: false,
+        answers,
+        currentQuestion: nextQuestion.id
+      }
+    };
+  }
+
+  // First message is a hello: start with the first question
   if (!intake.started) {
     return {
       message: buildFirstMessage(),

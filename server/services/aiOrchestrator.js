@@ -6,6 +6,9 @@ const workflowService = require('./workflowService');
 const DEFAULT_FALLBACK_MESSAGE =
   "I'm your recording engineer assistant. I can help set up vocal tracks, prepare punch-ins, diagnose monitoring issues, and organize your session. What do you need?";
 
+// A hello and nothing else.
+const BARE_GREETING = /^\s*(?:hey|hi|hello|sup|yo)(?:\s+there)?[\s!.,?]*$/i;
+
 // Intent patterns - array of { patterns: RegExp[], intent, workflow?, actionType }
 const INTENT_PATTERNS = [
   // Vocal setup intents
@@ -274,7 +277,9 @@ const INTENT_PATTERNS = [
 
   // Greeting / help
   {
-    patterns: [/^(hey|hi|hello|sup|yo)/i, /what\s*can\s*you\s*do/i, /help\s*me/i],
+    // A greeting is the whole message ("hi", "hey there!"). Matching the first
+    // letters alone took "hip-hop", "highs are harsh…" and "hide the drums" for one.
+    patterns: [BARE_GREETING, /what\s*can\s*you\s*do/i, /help\s*me/i],
     intent: 'greeting', actionType: 'advice'
   },
 
@@ -303,6 +308,11 @@ const LEADING_FILLER_RE = /^(?:(?:ok(?:ay)?|so|um+|uh+|and|hey|well|alright|righ
 const QUESTION_START_RE = /^(how|what|which|why|when|where|should|shall i|is|are|am i|have i|has|do i|do we|do you think|does|did|can i|could i|would it|would you say|will it|any reason)\b/i;
 const QUESTION_ANYWHERE_RE = /\b(do you think|would you say|should i|should we|do i need|is it (a good idea|ok|okay|worth))\b/i;
 const POLITE_COMMAND_RE = /^(can|could|would|will) you\b/i;
+// "hi", "hey there!": a hello and nothing else.
+function isBareGreeting(message) {
+  return BARE_GREETING.test(String(message || ''));
+}
+
 function isQuestion(message) {
   const raw = String(message || '').trim();
   const text = raw.replace(LEADING_FILLER_RE, '').trim();
@@ -1977,6 +1987,7 @@ function buildResponse(message, proposedActions, actionType, context) {
 
 module.exports = {
   isQuestion,
+  isBareGreeting,
   DEFAULT_FALLBACK_MESSAGE,
   classifyIntent,
   extractArgs,

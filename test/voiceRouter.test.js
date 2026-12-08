@@ -220,3 +220,16 @@ test('spoken MIDI and instrument tracks go to the server, which makes the right 
   assert.strictEqual(audio.pending.actions[0].type, 'createTrack');
   assert.strictEqual(audio.pending.actions[0].args.name, 'Harmony');
 });
+
+test('spoken "arm track" with no name is the selected track, as when typed', async () => {
+  for (const [said, type] of [['arm track', 'armTrack'], ['mute the track', 'muteTrack'], ['solo track', 'soloTrack']]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions[0].type, type, said);
+    assert.strictEqual(r.pending.actions[0].args.trackId, 't1', said);
+  }
+  // A name or number that isn't there is still named, never swapped for the selected track.
+  assert.match((await VR.route('arm the kazoo track')).reply, /don't see a track called "kazoo"/);
+  assert.match((await VR.route('arm track nine')).reply, /There is no track 9/);
+  assert.strictEqual((await VR.route('arm tracks')).kind, 'handled');
+});
