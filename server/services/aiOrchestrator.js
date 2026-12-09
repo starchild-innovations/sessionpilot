@@ -1525,16 +1525,18 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("Couldn't pull up the session info. Is REAPER running?", [], 'advice', baseContext);
       }
       const s = summary.data;
+      // The bridge reports projectName and projectPath; it has no time signature or length.
+      // Show the file by name only: the folder path usually holds the computer's user name.
+      const fileName = String(s.projectPath || '').split(/[\\/]/).pop();
       const lines = [
         `Here's what we're working with:`,
         ``,
-        `Project: ${s.name || 'Untitled'}`,
+        `Project: ${s.projectName || 'Untitled'}`,
         `Tracks: ${s.trackCount || 0}`,
         `BPM: ${s.bpm || '?'}`,
-        `Time Signature: ${s.timeSignature || '?'}`,
         `Sample Rate: ${s.sampleRate ? (s.sampleRate / 1000) + ' kHz' : '?'}`,
-        `Length: ${s.length || '?'}`,
-        `File: ${s.filePath || 'Not saved yet'}`
+        `Markers: ${s.markerCount || 0}, regions: ${s.regionCount || 0}`,
+        `File: ${fileName || 'Not saved yet'}`
       ];
       return buildResponse(lines.join('\n'), [], 'advice', baseContext);
     }

@@ -74,3 +74,33 @@ test('"what can you do" as the first message is answered, not taken as the goal'
   const [first] = await talk('intake-help', ['what can you do']);
   assert.match(first.message, /I'm your session engineer/);
 });
+
+test('"session info" reports the open project instead of placeholders', async () => {
+  const [reply] = await talk('info-open', ['session info']);
+  assert.match(reply.message, /^Project: Vocal Session - Track 7$/m);
+  assert.match(reply.message, /^Tracks: [1-9]\d*$/m);
+  assert.match(reply.message, /^BPM: \d+$/m);
+  assert.match(reply.message, /^Sample Rate: [\d.]+ kHz$/m);
+  assert.match(reply.message, /^Markers: \d+, regions: \d+$/m);
+  // the file name only: the folder path usually holds the computer's user name
+  assert.match(reply.message, /^File: Track7\.rpp$/m);
+  assert.doesNotMatch(reply.message, /\?|Untitled|Not saved yet|Users/);
+});
+
+test('"session info" says so when the project has no name or file yet', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  const bridge = new MockBridge();
+  bridge._projectName = '';
+  bridge._projectPath = '';
+  const reply = await orchestrator.processMessage(bridge, 'project info', { sessionId: 'info-unsaved' });
+  assert.match(reply.message, /^Project: Untitled$/m);
+  assert.match(reply.message, /^File: Not saved yet$/m);
+});
+
+test('"session info" shows a Windows project by its file name', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  const bridge = new MockBridge();
+  bridge._projectPath = 'C:\\Users\\artist\\Music\\Demo Song.RPP';
+  const reply = await orchestrator.processMessage(bridge, 'session info', { sessionId: 'info-windows' });
+  assert.match(reply.message, /^File: Demo Song\.RPP$/m);
+});
