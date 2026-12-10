@@ -368,8 +368,16 @@ end
 ---------------------------------------------------------------------------
 local function getProjectSummary()
   local proj = 0 -- current project
-  local _, projName = reaper.GetProjectName(proj, "")
-  local projPath = reaper.GetProjectPath("")
+  -- GetProjectName returns the name as its only value in current REAPER;
+  -- take whichever returned value is a string so either form works.
+  local nameA, nameB = reaper.GetProjectName(proj, "")
+  local projName = ""
+  if type(nameB) == "string" then projName = nameB
+  elseif type(nameA) == "string" then projName = nameA end
+  -- The project's own .rpp file ("" until it is saved). GetProjectPath is the
+  -- folder recordings go to, not the project file, so it is not used here.
+  local _, projFile = reaper.EnumProjects(-1, "")
+  local projPath = type(projFile) == "string" and projFile or ""
   local sr = reaper.GetSetProjectInfo(proj, "PROJECT_SRATE", 0, false)
   local bpm, _ = reaper.GetProjectTimeSignature2(proj)
   local playState = reaper.GetPlayState()

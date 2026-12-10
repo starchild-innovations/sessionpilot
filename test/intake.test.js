@@ -104,3 +104,17 @@ test('"session info" shows a Windows project by its file name', async () => {
   const reply = await orchestrator.processMessage(bridge, 'session info', { sessionId: 'info-windows' });
   assert.match(reply.message, /^File: Demo Song\.RPP$/m);
 });
+
+// A check of the REAPER script's text only: these tests cannot run REAPER.
+test('the REAPER script takes the project file from EnumProjects and keeps the name GetProjectName returns', () => {
+  const lua = fs.readFileSync(path.join(__dirname, '..', 'reaper', 'SessionPilotBridge.lua'), 'utf8');
+  const start = lua.indexOf('local function getProjectSummary()');
+  assert.ok(start > 0, 'getProjectSummary not found');
+  const body = lua.slice(start, lua.indexOf('\nend', start));
+  // the .rpp file comes from EnumProjects; GetProjectPath is the recording folder
+  assert.match(body, /local _, projFile = reaper\.EnumProjects\(-1, ""\)/);
+  assert.doesNotMatch(body, /reaper\.GetProjectPath/);
+  // GetProjectName's first returned value is not thrown away
+  assert.doesNotMatch(body, /local _, projName = reaper\.GetProjectName/);
+  assert.match(body, /local nameA, nameB = reaper\.GetProjectName\(proj, ""\)/);
+});
