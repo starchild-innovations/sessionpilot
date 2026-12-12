@@ -64,9 +64,13 @@ window.SessionPilot.ActionLog = (() => {
         undoBtn.disabled = true;
         try {
           const result = await API().executeAction({ actionType: 'undo', args: {}, confirmed: true });
-          const desc = (result.data && result.data.description) || 'Undo performed';
+          const ok = result.ok !== false;
+          const desc = ok
+            ? (result.data && result.data.description) || 'Undo performed'
+            : result.error || 'Undo failed.';
           State().addChatMessage('assistant', desc);
-          State().addActionLogEntry({ label: 'Undo', status: 'success', type: 'execution' });
+          State().addActionLogEntry({ label: 'Undo', status: ok ? 'success' : 'failure', type: 'execution' });
+          if (ok && window.SessionPilot.WS) window.SessionPilot.WS.refresh();
         } catch (e) {
           State().addChatMessage('assistant', 'Undo failed.');
         } finally {
@@ -80,9 +84,13 @@ window.SessionPilot.ActionLog = (() => {
         redoBtn.disabled = true;
         try {
           const result = await API().executeAction({ actionType: 'redo', args: {}, confirmed: true });
-          const desc = (result.data && result.data.description) || 'Redo performed';
+          const ok = result.ok !== false;
+          const desc = ok
+            ? (result.data && result.data.description) || 'Redo performed'
+            : result.error || 'Redo failed.';
           State().addChatMessage('assistant', desc);
-          State().addActionLogEntry({ label: 'Redo', status: 'success', type: 'execution' });
+          State().addActionLogEntry({ label: 'Redo', status: ok ? 'success' : 'failure', type: 'execution' });
+          if (ok && window.SessionPilot.WS) window.SessionPilot.WS.refresh();
         } catch (e) {
           State().addChatMessage('assistant', 'Redo failed.');
         } finally {

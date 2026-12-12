@@ -10,6 +10,7 @@ const planner = require('./llmPlanner');
 const intakeService = require('./intakeService');
 const { runAgent, isAgentAvailable } = require('./agentPlanner');
 const userProfile = require('./userProfile');
+const { describePlan, needsNamedTrack, riskOf } = require('./planDescriber');
 
 // Intents cheap and unambiguous enough to always run deterministically,
 // even in AI mode (instant + free) - no need to round-trip through the agent.
@@ -27,12 +28,17 @@ const FAST_PATH_INTENTS = new Set([
 //   the workflow (context.workflow), the same as in Default mode;
 // - in a longer plan each workflow stays a single step, { type: 'runWorkflow',
 //   workflow, args }, which the page sends to the workflow route.
-// Other proposed actions are passed through unchanged.
+// Every other step is given its words (track, plugin, value) and its risk level by
+// the plan describer. When a step can't be pinned down, `problem` says what to ask
+// and nothing is proposed.
 async function expandWorkflowActions(bridge, actions) {
   const list = actions || [];
   if (list.length === 1 && list[0].type === '__workflow__') {
     const a = list[0];
     const preview = await workflowService.previewWorkflow(bridge, a.workflow, a.args || {});
+    if (preview.ok && preview.data && preview.data.refused) {
+      return { proposedActions: [], context: {}, problem: preview.data.summary };
+    }
     if (preview.ok && preview.data && (preview.data.proposedActions || []).length) {
       return {
         proposedActions: preview.data.proposedActions,
@@ -45,6 +51,7 @@ async function expandWorkflowActions(bridge, actions) {
     if (a.type === '__workflow__') {
       const preview = await workflowService.previewWorkflow(bridge, a.workflow, a.args || {});
       const data = preview.ok && preview.data ? preview.data : null;
+      if (data && data.refused) return { proposedActions: [], context: {}, problem: data.summary };
       out.push({
         type: 'runWorkflow',
         workflow: a.workflow,
@@ -58,7 +65,8 @@ async function expandWorkflowActions(bridge, actions) {
       out.push(a);
     }
   }
-  return { proposedActions: out, context: {} };
+  const described = await describePlan(bridge, out);
+  return { proposedActions: described.actions, context: {}, problem: described.problem };
 }
 
 function shouldAugmentWithPlanner(matchedIntent, extractedArgs) {
@@ -177,35 +185,6 @@ function buildContextAwareFallback(contextSnapshot) {
   });
 }
 
-function buildDirectActionLabel(actionType, args = {}) {
-  switch (actionType) {
-    case 'selectTrack':
-      return args.trackId ? 'Select track' : 'Select selected track';
-    case 'armTrack':
-      return 'Arm track';
-    case 'disarmTrack':
-      return 'Disarm track';
-    case 'renameTrack':
-      return args.name ? `Rename track to "${args.name}"` : 'Rename track';
-    case 'createTrack':
-      return args.name ? `Create track "${args.name}"` : 'Create track';
-    case 'insertMarker':
-      return args.name ? `Insert marker "${args.name}"` : 'Insert marker';
-    default:
-      return actionType;
-  }
-}
-
-function buildDirectActionDescription(actionType, args = {}) {
-  if (actionType === 'renameTrack' && args.name) {
-    return `Rename the target track to "${args.name}".`;
-  }
-  if (actionType === 'insertMarker' && args.name) {
-    return `Insert a marker named "${args.name}".`;
-  }
-  return `Run ${actionType}.`;
-}
-
 async function buildPlannerResponse(bridge, plan) {
   if (!plan) {
     return null;
@@ -252,24 +231,32 @@ async function buildPlannerResponse(bridge, plan) {
   }
 
   if (plan.kind === 'direct_action') {
-    const proposedAction = createProposedAction({
-      type: plan.actionType,
-      label: plan.label || buildDirectActionLabel(plan.actionType, plan.args),
-      description: plan.description || buildDirectActionDescription(plan.actionType, plan.args),
-      riskLevel: plan.requiresConfirmation ? 'medium' : 'low',
-      requiresConfirmation: Boolean(plan.requiresConfirmation),
-      args: plan.args || {}
-    });
+    const described = await describePlan(bridge, [{ type: plan.actionType, args: plan.args || {} }]);
+    if (described.problem) {
+      return createAssistantResponse({
+        message: described.problem,
+        proposedActions: [],
+        requiresConfirmation: false,
+        actionType: 'advice',
+        context: { route: 'planner', plannerPlan: null }
+      });
+    }
+    const [step] = described.actions;
+    // Claude may mark a step as safe; removing a plugin or rendering still waits for a click.
+    const requiresConfirmation = Boolean(
+      plan.requiresConfirmation || needsNamedTrack(plan.actionType) || riskOf(plan.actionType) === 'high'
+    );
+    const proposedAction = createProposedAction({ ...step, requiresConfirmation });
 
     return createAssistantResponse({
       message: plan.message || proposedAction.label,
       proposedActions: [proposedAction],
-      requiresConfirmation: Boolean(plan.requiresConfirmation),
-      actionType: plan.requiresConfirmation ? 'needs_confirmation' : 'safe_action',
+      requiresConfirmation,
+      actionType: requiresConfirmation ? 'needs_confirmation' : 'safe_action',
       context: {
         route: 'planner',
         actionType: plan.actionType,
-        args: plan.args || {},
+        args: proposedAction.args,
         plannerPlan: plan,
         sectionRef: plan.metadata && plan.metadata.sectionRef ? plan.metadata.sectionRef : null
       }
@@ -413,11 +400,13 @@ module.exports = {
       if (agentResult) agentNoticeShown.delete(sessionId);
       if (agentResult) {
         const expanded = await expandWorkflowActions(bridge, agentResult.proposedActions);
+        const asks = Boolean(expanded.problem);
         response = createAssistantResponse({
-          message: agentResult.message,
+          // Claude's own sentence describes the step that was not proposed, so it is left out.
+          message: asks ? expanded.problem : agentResult.message,
           proposedActions: expanded.proposedActions,
-          requiresConfirmation: agentResult.requiresConfirmation,
-          actionType: agentResult.requiresConfirmation ? 'needs_confirmation' : 'advice',
+          requiresConfirmation: !asks && agentResult.requiresConfirmation,
+          actionType: !asks && agentResult.requiresConfirmation ? 'needs_confirmation' : 'advice',
           context: { route: 'agent', intent: 'agent', ...expanded.context }
         });
       }

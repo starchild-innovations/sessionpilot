@@ -51,7 +51,7 @@ window.SessionPilot.HelpOverlay = (() => {
 
   const KEYBOARD_SHORTCUTS = [
     { key: 'Space', action: 'Play / Pause toggle' },
-    { key: 'Escape', action: 'Stop transport' },
+    { key: 'Escape', action: 'Close this window, or stop transport' },
     { key: 'R', action: 'Toggle recording' },
     { key: 'Home', action: 'Go to start' },
     { key: 'End', action: 'Go to end' }
@@ -127,10 +127,17 @@ window.SessionPilot.HelpOverlay = (() => {
         e.preventDefault();
         toggle();
       }
+    });
+
+    // Close on Escape. Caught on the way down (capture) and stopped here, so the
+    // same key press does not also reach the "Esc stops the transport" shortcut.
+    document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && overlayEl && !overlayEl.classList.contains('hidden')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         hide();
       }
-    });
+    }, true);
   }
 
   return { init, show, hide, toggle };

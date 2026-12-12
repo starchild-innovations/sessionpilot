@@ -233,3 +233,18 @@ test('spoken "arm track" with no name is the selected track, as when typed', asy
   assert.match((await VR.route('arm track nine')).reply, /There is no track 9/);
   assert.strictEqual((await VR.route('arm tracks')).kind, 'handled');
 });
+
+test('spoken plugin commands go to the server, even when a track word is a command word', async () => {
+  for (const said of ['remove the delay from lead vocal', 'remove the reverb from the solo track', 'bypass the compressor on the bass',
+    'take the delay off the lead vocal', 'un-bypass the delay', 'show the plugins on the bass']) {
+    assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
+  }
+  // Ordinary commands that share a verb are not taken for plugin commands.
+  assert.strictEqual((await VR.route('disable monitoring on the bass')).pending.context.actionType, 'toggleMonitoring');
+});
+
+test('spoken "create track Harmony" names the track, as when typed', async () => {
+  for (const [said, name] of [['create track Harmony', 'Harmony'], ['create a track for the bass', 'New Track'], ['create a track called For You', 'For You']]) {
+    assert.strictEqual((await VR.route(said)).pending.actions[0].args.name, name, said);
+  }
+});

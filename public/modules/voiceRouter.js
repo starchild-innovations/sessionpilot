@@ -397,8 +397,13 @@ window.SessionPilot.VoiceRouter = (() => {
     const quoted = text.match(/(?:create|add|new)(?: a)? track(?: called| named)?\s+["'](.+?)["']/i);
     if (quoted) return quoted[1];
 
-    const raw = text.match(/(?:create|add|new)(?: a)? track(?: called| named)?\s+(.+)$/i);
-    if (raw) return raw[1].trim();
+    const called = text.match(/(?:create|add|new)(?: a)? track (?:called|named)\s+(.+)$/i);
+    if (called) return called[1].trim();
+
+    // "create track Harmony". "create a track for the bass" describes the track; it
+    // doesn't name it (the same rule as typed chat).
+    const raw = text.match(/(?:create|add|new)(?: a)?(?: new)? track\s+(?!(?:for|to|with|and|here|please|now|under|below|above|before|after|in|on|at|from|then|that|so)\b)(.+?)[\s.!?]*$/i);
+    if (raw) return raw[1].replace(/\s+(?:please|now|for me)$/i, '').trim() || 'New Track';
 
     return 'New Track';
   }
@@ -481,6 +486,16 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
 
+  // Plugin commands ("remove the delay from lead vocal", "show the plugins on the solo
+  // track") go to the server, which finds the plugin and asks before changing it.
+  // Same words as FX_COMMAND_RE in server/services/aiOrchestrator.js.
+  const FX_WORDS = 'reverb|verb|delay|echo|eq|equali[sz]er|comp|compressor|compression|limiter|de-?esser|gate|saturator|saturation|distortion|synth|rea(?:comp|xcomp|eq|delay|verb|verbate|synth|gate|limit|tune|pitch|fir)';
+  const FX_THING = `(?:(?:${FX_WORDS})s?|plug-?ins?|fx|effects?)`;
+  const FX_COMMAND_RE = new RegExp(
+    `^\\s*(?:(?:please|can|could|would|will|you)\\s+)*(?:(?:remove|delete|get\\s+rid\\s+of|bypass|un-?bypass|disable|enable|re-?enable)\\b.*\\b${FX_THING}\\b`
+    + `|take\\s+(?:the|my|all|that|this)\\b.*\\b${FX_THING}\\b.*\\boff\\b)`, 'i');
+  const FX_LIST_RE = /^\s*(?:please\s+)?(?:show|list)\b.*\b(?:plug-?ins?|fx|effects?)\b/i;
+
   async function route(transcript) {
     if (isNoiseTranscript(transcript)) {
       return { kind: 'ignore' };
@@ -497,6 +512,10 @@ window.SessionPilot.VoiceRouter = (() => {
     // REAPER not connected: let the server reply (it explains) instead of running a command that will time out.
     const connection = (State() && typeof State().get === 'function' && State().get('connection')) || null;
     if (connection && connection.connected === false) {
+      return { kind: 'fallback' };
+    }
+
+    if (FX_COMMAND_RE.test(transcript) || FX_LIST_RE.test(transcript)) {
       return { kind: 'fallback' };
     }
 

@@ -102,8 +102,10 @@ window.SessionPilot.Chat = (() => {
       });
 
       if (response.ok !== false) {
-        const assistantMsg = response.message || (response.data && response.data.message) || 'Done.';
         const proposedActions = response.proposedActions || (response.data && response.data.proposedActions) || [];
+        // Nothing has run yet when a reply arrives, so it never says "Done".
+        const assistantMsg = response.message || (response.data && response.data.message)
+          || (proposedActions.length ? 'Here is what I would do. Nothing has run yet.' : 'The reply came back empty. Try again?');
         const responseRoute = (response.context && response.context.route) || null;
 
         State().addChatMessage('assistant', assistantMsg, {

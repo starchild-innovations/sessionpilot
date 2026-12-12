@@ -39,7 +39,7 @@ window.SessionPilot.ActionCards = (() => {
               <div class="action-card" data-index="${i}">
                 <div class="action-card-icon">${riskIcons[risk] || '\u2713'}</div>
                 <div class="action-card-body">
-                  <div class="action-card-label">${escapeHtml(action.label || action.action || 'Action')}</div>
+                  <div class="action-card-label">${escapeHtml(action.label || action.action || action.type || 'Action')}</div>
                   <div class="action-card-desc">${escapeHtml(action.description || '')}</div>
                 </div>
                 <div class="action-card-meta">

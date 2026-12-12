@@ -268,6 +268,45 @@ async function bridgeConnected(bridge) {
   }
 }
 
+// A confirmed step carries the track and plugin it was described with
+// (args.expect). If the session has changed since, so that the same id or slot
+// is now something else, refuse instead of changing the wrong thing.
+const EXPECT_TRIES = 6;
+const EXPECT_WAIT_MS = 300; // REAPER writes its track list about three times a second
+async function checkExpected(bridge, args) {
+  const { expect, ...rest } = args;
+  if (!expect || typeof expect !== 'object') return { args: rest };
+
+  const trackId = await resolveTrackId(bridge, rest);
+  if (typeof expect.trackName === 'string') {
+    let matches = false;
+    for (let i = 0; i < EXPECT_TRIES && !matches; i++) {
+      if (i > 0) await new Promise((resolve) => setTimeout(resolve, EXPECT_WAIT_MS));
+      const list = await bridge.listTracks();
+      const track = ((list && Array.isArray(list.data) && list.data) || []).find((t) => t.id === trackId);
+      matches = Boolean(track) && (track.name || '') === expect.trackName;
+    }
+    if (!matches) {
+      return { error: `The track "${expect.trackName}" was moved, renamed or deleted after this was planned, so nothing was changed. Ask for it again.` };
+    }
+  }
+  if (typeof expect.fxName === 'string') {
+    const result = await bridge.getTrackFx({ trackId });
+    if (!result || result.ok === false) return { error: withErrorMessage(result || { ok: false }).error };
+    const fx = (result.data && result.data.fx) || [];
+    const there = fx[rest.fxIndex];
+    if (!there || there.name !== expect.fxName) {
+      // An earlier step may have moved it to another slot.
+      const slots = fx.map((f, i) => (f.name === expect.fxName ? i : -1)).filter((i) => i >= 0);
+      if (slots.length !== 1) {
+        return { error: `The plugins on this track changed after this was planned ("${expect.fxName}" is not where it was), so nothing was changed. Ask for it again.` };
+      }
+      return { args: { ...rest, trackId, fxIndex: slots[0] } };
+    }
+  }
+  return { args: rest };
+}
+
 const DIRECT_ACTION_NAMES = Object.keys(DIRECT_ACTION_MAP);
 
 module.exports = function createActionRoutes(bridge) {
@@ -339,7 +378,10 @@ module.exports = function createActionRoutes(bridge) {
       if (actionType) {
         const handler = DIRECT_ACTION_MAP[actionType];
 
-        const result = withErrorMessage(await handler(bridge, args));
+        const checked = await checkExpected(bridge, args);
+        const result = checked.error
+          ? refused(checked.error)
+          : withErrorMessage(await handler(bridge, checked.args));
 
         // Log execution
         actionLog.logExecution({

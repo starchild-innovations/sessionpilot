@@ -3,6 +3,38 @@ const ReaperBridge = require('./ReaperBridge');
 const { createTrackSummary, createProjectSummary } = require('../models');
 const { BRIDGE_TYPES } = require('./bridgeTypes');
 
+// The changes undo can take back, and what undo calls them.
+const MAX_UNDO = 50;
+const UNDOABLE = {
+  createTrack: 'create track',
+  renameTrack: 'rename track',
+  setTrackColor: 'track color',
+  armTrack: 'arm track',
+  disarmTrack: 'disarm track',
+  toggleMonitoring: 'input monitoring',
+  muteTrack: 'mute or unmute',
+  soloTrack: 'solo or unsolo',
+  duplicateTrack: 'duplicate track',
+  createFolderTrack: 'create folder track',
+  moveTrackToFolder: 'move track to folder',
+  createSend: 'create send',
+  setTrackVolume: 'track volume',
+  setTrackPan: 'track pan',
+  setActiveTake: 'choose take',
+  splitItemAtCursor: 'split item',
+  addTrackNote: 'track note',
+  setAutoFade: 'auto-fade',
+  insertMarker: 'insert marker',
+  createRegion: 'create region',
+  loadFxChain: 'load FX chain',
+  removeFx: 'remove plugin',
+  toggleFxBypass: 'bypass or enable plugin',
+  setFxParameter: 'plugin setting',
+  createMidiTrack: 'create MIDI track',
+  insertMidiNotes: 'write MIDI notes',
+  createMidiItem: 'create MIDI item'
+};
+
 /**
  * Simulates a REAPER session with realistic mock state.
  * All methods mutate internal state and return normalized BridgeResult objects.
@@ -49,6 +81,58 @@ class MockReaperBridge extends ReaperBridge {
       'Vocal De-Ess',
       'Vocal Comp+EQ'
     ];
+
+    this._fxBypassed = {}; // track id -> one true/false per plugin
+    this._undoStack = [];
+    this._redoStack = [];
+    this._recordChanges();
+  }
+
+  /**
+   * Keeps a copy of the session before each change that succeeds, so undo and
+   * redo put back what they say they do. One change is one undo step.
+   */
+  _recordChanges() {
+    for (const [method, words] of Object.entries(UNDOABLE)) {
+      const run = this[method].bind(this);
+      this[method] = async (args) => {
+        const before = this._snapshot();
+        const result = await run(args);
+        if (result && result.ok !== false) {
+          this._undoStack.push({ words, state: before });
+          if (this._undoStack.length > MAX_UNDO) this._undoStack.shift();
+          this._redoStack = [];
+        }
+        return result;
+      };
+    }
+  }
+
+  _snapshot() {
+    return structuredClone({
+      _tracks: this._tracks,
+      _markers: this._markers,
+      _regions: this._regions,
+      _sends: this._sends,
+      _fxBypassed: this._fxBypassed,
+      _fxParamValues: this._fxParamValues || {}
+    });
+  }
+
+  async _step(from, to, verb) {
+    await this._simulateLatency();
+    const entry = from.pop();
+    if (!entry) {
+      return this._result(false, null, [], [`There is nothing to ${verb} in this simulated session.`], {
+        bridgeType: BRIDGE_TYPES.MOCK
+      });
+    }
+    to.push({ words: entry.words, state: this._snapshot() });
+    Object.assign(this, entry.state);
+    const description = `${verb === 'undo' ? 'Undid' : 'Redid'}: ${entry.words}.`;
+    return this._result(true, { [verb === 'undo' ? 'undone' : 'redone']: true, description, summary: description }, [], [], {
+      bridgeType: BRIDGE_TYPES.MOCK
+    });
   }
 
   /**
@@ -528,11 +612,17 @@ class MockReaperBridge extends ReaperBridge {
       id: uuidv4(),
       index: track.index + 1,
       name: newName || `${track.name} (Copy)`,
-      isSelected: false,
+      // Its own lists: changing the copy's plugins must not change the original's.
+      fxNames: [...(track.fxNames || [])],
+      notes: [...(track.notes || [])],
+      takes: (track.takes || []).map((take) => ({ ...take })),
       isArmed: false
     });
+    this._fxBypassed[duplicate.id] = [...(this._fxBypassed[track.id] || [])];
 
     this._tracks.splice(track.index + 1, 0, duplicate);
+    // Like the REAPER script: the copy becomes the only selected track.
+    this._tracks.forEach((t) => { t.isSelected = t === duplicate; });
 
     // Re-index tracks
     this._tracks.forEach((t, i) => {
@@ -945,8 +1035,12 @@ class MockReaperBridge extends ReaperBridge {
     });
   }
 
-  async createRegion({ start, end, name }) {
+  async createRegion({ start, end, name, startBar, endBar }) {
     await this._simulateLatency();
+    // Like the REAPER script: seconds win, then bars.
+    const barToSeconds = (bar) => (Number.isFinite(bar) ? ((bar - 1) * 4 / this._bpm) * 60 : undefined);
+    if (start === undefined || start === null) start = barToSeconds(startBar);
+    if (end === undefined || end === null) end = barToSeconds(endBar);
     const region = { id: uuidv4(), start, end, name };
     this._regions.push(region);
     return this._result(true, region, [], [], {
@@ -1049,17 +1143,11 @@ class MockReaperBridge extends ReaperBridge {
   // ---------------------------------------------------------------------------
 
   async undo() {
-    await this._simulateLatency();
-    return this._result(true, { undone: true, description: 'Undo: mock action reversed' }, [], [], {
-      bridgeType: BRIDGE_TYPES.MOCK
-    });
+    return this._step(this._undoStack, this._redoStack, 'undo');
   }
 
   async redo() {
-    await this._simulateLatency();
-    return this._result(true, { redone: true, description: 'Redo: mock action restored' }, [], [], {
-      bridgeType: BRIDGE_TYPES.MOCK
-    });
+    return this._step(this._redoStack, this._undoStack, 'redo');
   }
 
   // ---------------------------------------------------------------------------
@@ -1073,7 +1161,7 @@ class MockReaperBridge extends ReaperBridge {
     const fxList = (track.fxNames || []).map((name, i) => ({
       index: i,
       name,
-      bypassed: false,
+      bypassed: Boolean((this._fxBypassed[trackId] || [])[i]),
       presetName: 'Default'
     }));
     return this._result(true, { trackId, fx: fxList }, [], [], {
@@ -1091,6 +1179,7 @@ class MockReaperBridge extends ReaperBridge {
       });
     }
     const removed = track.fxNames.splice(fxIndex, 1)[0];
+    if (this._fxBypassed[trackId]) this._fxBypassed[trackId].splice(fxIndex, 1);
     return this._result(true, { trackId, removedFx: removed, fxIndex }, [], [], {
       bridgeType: BRIDGE_TYPES.MOCK
     });
@@ -1100,6 +1189,13 @@ class MockReaperBridge extends ReaperBridge {
     await this._simulateLatency();
     const track = this._findTrack(trackId);
     if (!track) return this._trackNotFound(trackId);
+    // Same check as the REAPER script, and remembered so the plugin list shows it.
+    if (!Number.isInteger(fxIndex) || !track.fxNames || fxIndex < 0 || fxIndex >= track.fxNames.length) {
+      return this._result(false, null, [], ['FX index out of range'], { bridgeType: BRIDGE_TYPES.MOCK });
+    }
+    this._fxBypassed[trackId] = this._fxBypassed[trackId] || [];
+    for (let i = 0; i < track.fxNames.length; i++) this._fxBypassed[trackId][i] = Boolean(this._fxBypassed[trackId][i]);
+    this._fxBypassed[trackId][fxIndex] = bypassed !== false;
     return this._result(true, { trackId, fxIndex, bypassed: bypassed !== false }, [], [], {
       bridgeType: BRIDGE_TYPES.MOCK
     });

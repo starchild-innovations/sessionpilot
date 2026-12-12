@@ -9,9 +9,9 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 ### AI Workflow Intelligence
 - Natural language recording assistant (text, voice, and quick-action buttons)
 - **Two assistant modes** ([details](#assistant-modes)) — a fast, deterministic **Default** mode, and an **AI Engineer** mode where an LLM agent inspects live session state and proposes multi-step plans you confirm before anything runs
-- Session intake flow — quick onboarding brief at the start of each session (goal + genre)
+- Session intake flow — two quick questions at the start of each session (goal + genre)
 - **"What should I do next?"** session advisor — context-aware suggestions based on current session state
-- Persistent user profile — remembers your preferred track style, punch-in method, genre, and custom notes across sessions
+- Persistent user profile — remembers your preferred track style, punch-in method, genre, octave and custom notes across sessions
 - Optional Claude LLM fallback (Default mode) for ambiguous or complex messages
 - Context-aware fallback suggestions based on live session state
 
@@ -36,14 +36,14 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Transport controls (play, stop, record, pause, go-to-bar) from chat, voice, keyboard, or UI
 - Keyboard shortcuts (Space, R, Home, End, Esc)
 - Volume and pan control via voice commands, chat, or UI sliders
-- Plugin management per track: list, remove, bypass, and parameter control. Loading a saved FX chain or track template works in the simulated session only; the REAPER script can't load them yet, and SessionPilot says so instead of reporting it done
+- Plugin management per track: list ("show the plugins on lead vocal"), remove ("remove the delay from lead vocal"), bypass, and parameter control. SessionPilot can't add a plugin yet. Loading a saved FX chain or track template works in the simulated session only; the REAPER script can't load them yet, and SessionPilot says so instead of reporting it done
 - FX parameter control with real-time sliders (EQ freq, compressor threshold, etc.)
 - MIDI/instrument track creation with automatic input routing
 - Session templates: save a session's track layout (names, colours, levels, pan), markers and regions, and add them to another session
 - Track organization with folder management, color-coding, and rough mixing
 - Monitoring and input level diagnostics
 - Marker navigation ("go to chorus", "jump to verse 2")
-- Undo/redo with history log
+- Undo/redo with history log. With REAPER connected this is REAPER's own undo; the simulated session undoes its last 50 changes
 - Export/bounce workflows (mix, stems, or both)
 
 ### MIDI Composition
@@ -70,11 +70,13 @@ Deterministic, regex-first command routing with a narrow LLM fallback for ambigu
 
 ### AI Engineer mode
 
-Routes non-trivial requests to an LLM agent (`claude-sonnet-5-5` by default, set by `ANTHROPIC_MODEL`, with prompt caching to keep cost down) that can inspect live session state — tracks, FX, takes, transport — and propose a multi-step plan for you to review before anything runs. Trivial, unambiguous commands (play, stop, arm, mute, solo, undo/redo, transport navigation, etc.) still execute instantly and deterministically even while in AI mode — they don't need to go through the agent. Reads (inspecting the session) happen automatically as the agent reasons; any action that changes your session always requires your confirmation first.
+Routes non-trivial requests to an LLM agent (`claude-sonnet-5-5` by default, set by `ANTHROPIC_MODEL`, with prompt caching to keep cost down) that can inspect live session state — tracks, FX, takes, transport — and propose a multi-step plan for you to review before anything runs. Trivial, unambiguous commands (play, stop, arm, mute, solo, undo/redo, transport navigation, etc.) still execute instantly and deterministically even while in AI mode — they don't need to go through the agent. Reads (inspecting the session) happen automatically as the agent reasons; any action that changes your session always requires your confirmation first. Each step is listed with the track, plugin and value it will act on, worked out by SessionPilot and not taken from Claude's wording. If a plugin step names no track, you are asked which one.
+
+Each message goes to Claude on its own, without the earlier chat. If Claude answers with a question, send the whole request again with the answer in it.
 
 ### Requirements and cost
 
-AI Engineer mode requires `ANTHROPIC_API_KEY` to be set on an account with API credits. It uses `claude-sonnet-5-5` (or `ANTHROPIC_MODEL`) with prompt caching to keep per-request cost low. If the key is missing, the account has no credits, or Claude declines or cuts off a reply, AI mode falls back to Default-mode behavior for that message rather than failing.
+AI Engineer mode requires `ANTHROPIC_API_KEY` to be set on an account with API credits. It uses `claude-sonnet-5-5` (or `ANTHROPIC_MODEL`) with prompt caching to keep per-request cost low. If the key is missing, the account has no credits, or Claude declines or cuts off a reply, AI mode falls back to Default-mode behavior for that message rather than failing. A cut-off plan is never shown, even if some of its steps arrived.
 
 ## Quick Start
 
@@ -270,7 +272,7 @@ These actions have no workflow preview. Spoken, a safe action runs at once. Type
 | Key | Action |
 |-----|--------|
 | Space | Play / Pause toggle |
-| Escape | Stop transport |
+| Escape | Close an open dialog or the help window; otherwise stop transport |
 | R | Toggle recording |
 | Home | Go to start |
 | End | Go to end |
@@ -320,11 +322,11 @@ Warnings appear color-coded in the left sidebar and clear automatically when res
 At the start of each new session, SessionPilot asks two quick questions to brief itself on what you're working on:
 
 1. **What are we working on today?** — goal (new song, overdubs, a hook, etc.)
-2. **What's the genre or vibe?** — helps the advisor give relevant suggestions
+2. **What's the genre or vibe?**
 
 Say `skip` to bypass any question. If your first message is already a command (e.g. "arm the vocal track"), intake is skipped automatically and you go straight to work.
 
-Intake answers feed into the LLM context so advice and suggestions are tailored to your session from the first message.
+The answers are kept for this chat only. They are not sent to Claude and do not change the suggestions yet. To have your genre taken into account, save it as a preference: "my genre is hip-hop".
 
 ## Session Advisor
 
@@ -352,7 +354,7 @@ SessionPilot remembers your working preferences across sessions in `user_profile
 | Genre | "I make hip-hop" / "my genre is R&B" |
 | Freeform notes | "Remember that I always use a click with reverb" |
 
-Preferences are included in the LLM context so suggestions and plans reflect your workflow automatically.
+The preferred octave is used for every scale and chord that doesn't name one. The other preferences matter only with `ANTHROPIC_API_KEY` set: Claude is sent a summary of them (see [Data and AI services](#data-and-ai-services)); the built-in rules don't use them yet.
 
 ## MIDI Composition
 
@@ -391,7 +393,7 @@ Notes are written sequentially as quarter notes. Chords, scales and notes go on 
 
 ### Options
 
-- **Octave**: "in octave 3" (default: 4)
+- **Octave**: "in octave 3" (default: your preferred octave, or 4)
 - **Duration**: "whole notes", "half notes", "quarter notes", "2 beats each"
 - **Velocity**: "soft" (60), "loud" (120), "velocity 100"
 
@@ -419,7 +421,7 @@ Typed, a chain becomes one plan that lists every step; click **Confirm plan** an
 
 ## Data and AI services
 
-- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with a description of your session: project name, tempo, track names with their plugins and take counts, sections and health warnings, plus a short summary of your saved preferences (such as genre and notes). In AI Engineer mode the agent can also fetch, while it plans, each track's volume, pan, mute, solo and arm state, markers, your recent SessionPilot actions, plugin settings and take lists. It is not sent the project's file path or your saved notes in full. Without a key, SessionPilot uses built-in rules and sends nothing to Anthropic.
+- With `ANTHROPIC_API_KEY` set, your requests are sent to Anthropic (Claude) with a description of your session: project name, tempo, track names with their plugins and take counts, sections and health warnings, plus your saved preferences: track style, punch-in method, hook workflow, naming convention, genre, preferred octave and your three newest notes, word for word. In AI Engineer mode the agent can also fetch, while it plans, each track's volume, pan, mute, solo and arm state, markers, your recent SessionPilot actions, plugin settings and take lists. It is not sent the project's file path, your older notes, your intake answers or the earlier chat messages. Without a key, SessionPilot uses built-in rules and sends nothing to Anthropic.
 - Voice control uses your web browser's speech recognition, which may send audio to Google or Microsoft, depending on the browser.
 - Your profile and preferences are saved on your computer, in `user_profile.json`.
 

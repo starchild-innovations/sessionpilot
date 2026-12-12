@@ -109,10 +109,13 @@ window.SessionPilot.PendingActions = (() => {
     }
 
     if (result.ok !== false) {
+      // Say what ran: the server's own words, or the step the user confirmed.
+      const confirmed = !payload.workflow && pending.actions && pending.actions[0] && pending.actions[0].label;
       const summary =
         options.successMessage ||
         (result.data && result.data.summary) ||
         result.summary ||
+        (confirmed && `${confirmed.replace(/[.!?]+$/, '')}.`) ||
         'Actions executed successfully.';
       State().addChatMessage('assistant', `Done! ${summary}`);
       State().addActionLogEntry({

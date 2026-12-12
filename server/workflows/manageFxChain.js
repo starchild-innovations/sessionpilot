@@ -1,201 +1,145 @@
 const { v4: uuidv4 } = require('uuid');
 
-// FX suggestions by track type (inferred from name)
-const FX_PROFILES = {
-  vocal:  { label: 'Vocal Chain',  fx: ['ReaComp', 'ReaEQ', 'ReaDelay'] },
-  drum:   { label: 'Drum Chain',   fx: ['ReaComp', 'ReaEQ'] },
-  bass:   { label: 'Bass Chain',   fx: ['ReaComp', 'ReaEQ'] },
-  guitar: { label: 'Guitar Chain', fx: ['ReaEQ', 'ReaDelay'] },
-  keys:   { label: 'Keys Chain',   fx: ['ReaEQ', 'ReaDelay'] }
-};
+// The track the arguments point at, or the selected one. Its name is looked up,
+// so what is shown belongs to the track that is changed.
+async function resolveTrack(bridge, args) {
+  const named = Boolean(args.trackId) || Number.isInteger(args.trackIndex);
+  if (!named) {
+    const selected = await bridge.getSelectedTrack();
+    return { named, track: (selected && selected.data) || null };
+  }
+  const list = await bridge.listTracks();
+  const tracks = (list && Array.isArray(list.data) && list.data) || [];
+  const track = args.trackId
+    ? tracks.find((t) => t.id === args.trackId)
+    : tracks.find((t) => t.index === args.trackIndex);
+  return { named, track: track || null };
+}
 
-function inferTrackType(trackName) {
-  const name = (trackName || '').toLowerCase();
-  if (/vocal|vox|lead|double|adlib|harmony|bgv/i.test(name)) return 'vocal';
-  if (/drum|kick|snare|hat|tom|oh|room/i.test(name)) return 'drum';
-  if (/bass|sub/i.test(name)) return 'bass';
-  if (/guitar|gtr|guit/i.test(name)) return 'guitar';
-  if (/key|piano|synth|organ|pad/i.test(name)) return 'keys';
-  return null;
+// What these arguments ask for, in order: { track, fx, steps } or { refused }.
+// Preview shows exactly these steps and execute runs exactly these steps.
+async function plan(bridge, args = {}) {
+  const { named, track } = await resolveTrack(bridge, args);
+  const wantsRemove = args.removeFxIndex !== undefined && args.removeFxIndex !== null;
+  const wantsBypass = args.bypassFxIndex !== undefined && args.bypassFxIndex !== null;
+  const chain = typeof args.fxChainName === 'string' ? args.fxChainName.trim() : '';
+
+  if (!track) {
+    return { refused: named ? 'That track isn\'t in this session, so nothing was changed.' : 'No track is selected. Select a track, or name one, to see its plugins.' };
+  }
+  const trackName = track.name || `Track ${track.index + 1}`;
+  if (!named && wantsRemove) {
+    return { refused: 'Which track should I remove a plugin from? Nothing was changed.' };
+  }
+
+  const result = await bridge.getTrackFx({ trackId: track.id });
+  if (!result || result.ok === false) {
+    return { refused: `I couldn't read the plugins on "${trackName}", so nothing was changed.` };
+  }
+  const fx = (result.data && result.data.fx) || [];
+
+  const steps = [];
+  for (const [wanted, index, type, verb] of [
+    [wantsBypass, args.bypassFxIndex, 'toggleFxBypass', 'Bypass'],
+    [wantsRemove, args.removeFxIndex, 'removeFx', 'Remove']
+  ]) {
+    if (!wanted) continue;
+    if (!Number.isInteger(index) || !fx[index]) {
+      return { refused: `"${trackName}" has no plugin number ${Number(index) + 1}, so nothing was changed. ${listWords(trackName, fx)}` };
+    }
+    steps.push({
+      type,
+      label: `${verb} "${fx[index].name}" (plugin ${index + 1}) ${type === 'removeFx' ? 'from' : 'on'} "${trackName}"`,
+      args: type === 'removeFx' ? { trackId: track.id, fxIndex: index } : { trackId: track.id, fxIndex: index, bypassed: true }
+    });
+  }
+  if (chain) {
+    steps.push({ type: 'loadFxChain', label: `Load FX chain "${chain}" onto "${trackName}"`, args: { trackId: track.id, fxChainName: chain } });
+  }
+  return { track, trackName, fx, steps };
+}
+
+function listWords(trackName, fx) {
+  if (!fx.length) return `"${trackName}" has no plugins.`;
+  return `Plugins on "${trackName}": ${fx.map((f, i) => `${i + 1}. ${f.name}${f.bypassed ? ' (bypassed)' : ''}`).join(', ')}.`;
 }
 
 module.exports = {
   name: 'manageFxChain',
-  description: 'Review and manage FX plugins on a track — view, suggest, load, bypass, or remove.',
+  description: 'List the plugins on a track. Can also remove or bypass one of them, or load a saved FX chain (simulated session only).',
+  listWords,
 
   async preview(bridge, args = {}) {
-    let trackId = args.trackId;
-    let trackName = 'the selected track';
-
-    if (!trackId) {
-      const selResult = await bridge.getSelectedTrack();
-      trackId = selResult.data?.id || null;
-      trackName = selResult.data?.name || trackName;
-    }
-
-    if (!trackId) {
+    const p = await plan(bridge, args);
+    if (p.refused) {
       return {
         workflow: 'manageFxChain',
-        summary: 'No track selected. Select a track to manage its FX chain.',
+        summary: p.refused,
+        refused: true,
         requiresConfirmation: false,
         proposedActions: [],
-        checklist: ['Select a track in REAPER first'],
+        checklist: [],
         expectedOutcome: 'No action taken.'
       };
     }
 
-    // Get current FX
-    let currentFx = [];
-    try {
-      const fxResult = await bridge.getTrackFx({ trackId });
-      currentFx = fxResult.data?.fx || [];
-    } catch (_e) { /* bridge may not support getTrackFx */ }
-
-    const trackType = inferTrackType(trackName);
-    const profile = trackType ? FX_PROFILES[trackType] : null;
-
-    const proposedActions = [];
-
-    // Action: review current FX
-    proposedActions.push({
-      id: uuidv4(),
-      type: 'reviewFx',
-      label: `Current FX on "${trackName}": ${currentFx.length === 0 ? 'none' : currentFx.map(f => f.name).join(', ')}`,
-      description: currentFx.length === 0
-        ? 'No FX loaded on this track.'
-        : `${currentFx.length} plugin(s) loaded.`,
-      riskLevel: 'low',
-      requiresConfirmation: false,
-      args: { trackId }
-    });
-
-    // Action: suggest FX chain based on track type
-    if (profile && currentFx.length === 0) {
-      proposedActions.push({
+    const listed = listWords(p.trackName, p.fx);
+    const proposedActions = p.steps.length
+      ? p.steps.map((step) => ({
+        id: uuidv4(), ...step, description: '', riskLevel: 'medium', requiresConfirmation: true
+      }))
+      : [{
         id: uuidv4(),
-        type: 'loadFxChain',
-        label: `Load suggested ${profile.label}: ${profile.fx.join(' → ')}`,
-        description: `Recommended FX chain for ${trackType} tracks.`,
-        riskLevel: 'medium',
-        requiresConfirmation: true,
-        args: { trackId, fxChainName: profile.label }
-      });
-    }
-
-    // Action: bypass all FX
-    if (currentFx.length > 0) {
-      proposedActions.push({
-        id: uuidv4(),
-        type: 'bypassAllFx',
-        label: 'Bypass all FX on this track',
-        description: 'Temporarily disable all plugins for A/B comparison.',
+        type: 'reviewFx',
+        label: `List the plugins on "${p.trackName}"`,
+        description: listed,
         riskLevel: 'low',
         requiresConfirmation: false,
-        args: { trackId }
-      });
-    }
-
-    // Available FX chains
-    let availableChains = [];
-    try {
-      const chainsResult = await bridge.listAvailableFxChains();
-      availableChains = chainsResult.data || [];
-    } catch (_e) { /* ok */ }
-
-    if (availableChains.length > 0) {
-      proposedActions.push({
-        id: uuidv4(),
-        type: 'loadFxChain',
-        label: `Load an FX chain (${availableChains.length} available)`,
-        description: `Available: ${availableChains.join(', ')}.`,
-        riskLevel: 'medium',
-        requiresConfirmation: true,
-        args: { trackId }
-      });
-    }
-
-    const checklist = [
-      `Track: "${trackName}"${trackType ? ` (detected: ${trackType})` : ''}`,
-      `Current FX: ${currentFx.length === 0 ? 'none' : currentFx.map(f => f.name).join(', ')}`,
-      profile ? `Suggested chain: ${profile.fx.join(' → ')}` : 'No auto-suggestion for this track type'
-    ];
+        args: { trackId: p.track.id }
+      }];
 
     return {
       workflow: 'manageFxChain',
-      summary: `FX chain management for "${trackName}". ${currentFx.length} plugin(s) loaded.`,
-      requiresConfirmation: currentFx.length === 0 && !!profile,
+      summary: p.steps.length ? `${p.steps.map((s) => s.label).join(', then ')}.` : listed,
+      requiresConfirmation: p.steps.length > 0,
       proposedActions,
-      checklist,
-      expectedOutcome: 'FX chain reviewed and updated as needed.'
+      checklist: [listed],
+      expectedOutcome: p.steps.length ? '' : 'Nothing is changed.'
     };
   },
 
   async execute(bridge, args = {}) {
+    const p = await plan(bridge, args);
+    if (p.refused) throw new Error(p.refused);
+
     const executedActions = [];
-
-    const selectedTrackResult = await bridge.getSelectedTrack();
-    const trackId = args.trackId || selectedTrackResult.data?.id;
-    const trackName = selectedTrackResult.data?.name || 'Track';
-
-    // Get current FX
-    let currentFx = [];
-    try {
-      const fxResult = await bridge.getTrackFx({ trackId });
-      currentFx = fxResult.data?.fx || [];
-      executedActions.push({ action: 'getTrackFx', trackId, fxCount: currentFx.length });
-    } catch (_e) {
-      executedActions.push({ action: 'getTrackFx', trackId, note: 'Could not retrieve FX list' });
-    }
-
-    // Load FX chain if requested
-    if (args.fxChainName) {
+    for (const step of p.steps) {
+      let result;
       try {
-        await bridge.loadFxChain({ trackId, fxChainName: args.fxChainName });
-        executedActions.push({ action: 'loadFxChain', trackId, fxChainName: args.fxChainName });
+        result = await bridge[step.type](step.args);
       } catch (err) {
-        executedActions.push({ action: 'loadFxChain', note: 'Failed: ' + err.message });
+        result = { ok: false, errors: [err.message] };
       }
-    } else if (currentFx.length === 0) {
-      // Auto-suggest based on track type
-      const trackType = inferTrackType(trackName);
-      const profile = trackType ? FX_PROFILES[trackType] : null;
-      if (profile) {
-        try {
-          await bridge.loadFxChain({ trackId, fxChainName: profile.label });
-          executedActions.push({ action: 'loadSuggestedChain', trackId, chain: profile.label });
-        } catch (err) {
-          executedActions.push({ action: 'loadSuggestedChain', note: 'Failed: ' + err.message });
-        }
-      }
+      // A step REAPER refused is reported by the workflow service, so stop here.
+      if (!result || result.ok === false) break;
+      executedActions.push({ action: step.type, label: step.label, ...step.args });
     }
 
-    // Bypass specific FX if requested
-    if (args.bypassFxIndex !== undefined) {
-      try {
-        await bridge.toggleFxBypass({ trackId, fxIndex: args.bypassFxIndex, bypassed: true });
-        executedActions.push({ action: 'bypassFx', trackId, fxIndex: args.bypassFxIndex });
-      } catch (err) {
-        executedActions.push({ action: 'bypassFx', note: 'Failed: ' + err.message });
-      }
+    let after = p.fx;
+    if (executedActions.length) {
+      const result = await bridge.getTrackFx({ trackId: p.track.id });
+      after = (result && result.data && result.data.fx) || [];
     }
-
-    // Remove specific FX if requested
-    if (args.removeFxIndex !== undefined) {
-      try {
-        await bridge.removeFx({ trackId, fxIndex: args.removeFxIndex });
-        executedActions.push({ action: 'removeFx', trackId, fxIndex: args.removeFxIndex });
-      } catch (err) {
-        executedActions.push({ action: 'removeFx', note: 'Failed: ' + err.message });
-      }
-    }
-
+    const listed = listWords(p.trackName, after);
     return {
       workflow: 'manageFxChain',
-      summary: `FX chain managed for "${trackName}". ${executedActions.length} action(s) performed.`,
+      summary: executedActions.length
+        ? `${executedActions.map((a) => a.label).join(', then ')}. ${listed}`
+        : `${listed}${p.steps.length ? '' : ' Nothing was changed.'}`,
       requiresConfirmation: false,
       proposedActions: [],
-      checklist: [`Track: "${trackName}"`, `Actions: ${executedActions.length}`],
-      expectedOutcome: 'FX chain updated.',
+      checklist: [listed],
+      expectedOutcome: '',
       executedActions
     };
   }

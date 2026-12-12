@@ -43,6 +43,11 @@ const trackIdProp = {
   trackIndex: { type: 'number', description: '0-based track index. Used to resolve the track if trackId is not provided.' }
 };
 
+// A plugin's index only means something on its own track, so these name the track.
+const fxTrackProp = {
+  trackId: { type: 'string', description: 'Id of the track the plugin is on. Always give it.' }
+};
+
 // ---------------------------------------------------------------------------
 // READ tools — run live during the agent loop via bridge calls.
 // ---------------------------------------------------------------------------
@@ -232,31 +237,31 @@ const WRITE_ACTIONS = [
   {
     type: 'removeFx',
     description: 'Remove an FX/plugin from a track.',
-    properties: { ...trackIdProp, fxIndex: { type: 'number', description: '0-based FX index' } },
-    required: ['fxIndex']
+    properties: { ...fxTrackProp, fxIndex: { type: 'number', description: '0-based FX index' } },
+    required: ['trackId', 'fxIndex']
   },
   {
     type: 'toggleFxBypass',
     description: 'Bypass or enable an FX/plugin on a track.',
-    properties: { ...trackIdProp, fxIndex: { type: 'number' }, bypassed: { type: 'boolean' } },
-    required: ['fxIndex', 'bypassed']
+    properties: { ...fxTrackProp, fxIndex: { type: 'number' }, bypassed: { type: 'boolean' } },
+    required: ['trackId', 'fxIndex', 'bypassed']
   },
   {
     type: 'setFxParameter',
     description: 'Set an FX parameter value on a track.',
     properties: {
-      ...trackIdProp,
+      ...fxTrackProp,
       fxIndex: { type: 'number' },
       paramIndex: { type: 'number' },
       value: { type: 'number' }
     },
-    required: ['fxIndex', 'paramIndex', 'value']
+    required: ['trackId', 'fxIndex', 'paramIndex', 'value']
   },
   {
     type: 'setFxPreset',
     description: 'Load a named preset on an FX/plugin.',
-    properties: { ...trackIdProp, fxIndex: { type: 'number' }, presetName: { type: 'string' } },
-    required: ['fxIndex', 'presetName']
+    properties: { ...fxTrackProp, fxIndex: { type: 'number' }, presetName: { type: 'string' } },
+    required: ['trackId', 'fxIndex', 'presetName']
   },
 
   // Render / bounce
@@ -357,6 +362,14 @@ const WORKFLOW_SCHEMAS = {
     properties: {
       startBar: { type: 'number', description: 'Bar to start the punch-in range' },
       endBar: { type: 'number', description: 'Bar to end the punch-in range' }
+    }
+  },
+  manageFxChain: {
+    properties: {
+      trackId: { type: 'string', description: 'Track id. Always give it when removing, bypassing or loading.' },
+      removeFxIndex: { type: 'number', description: '0-based index of the plugin to remove' },
+      bypassFxIndex: { type: 'number', description: '0-based index of the plugin to bypass' },
+      fxChainName: { type: 'string', description: 'Saved FX chain to load (simulated session only)' }
     }
   },
   quickPunchLoop: {

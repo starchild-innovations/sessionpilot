@@ -1,6 +1,7 @@
 // SessionPilot for REAPER - Session Intake Service
 // Lightweight session briefing: 2 quick questions at the start of each new session.
-// Stores answers in sessionMemory so the LLM context includes project goal and genre.
+// Keeps the answers in sessionMemory for this chat. They are not sent to Claude and
+// do not change the suggestions; README.md says so.
 
 const INTAKE_QUESTIONS = [
   {

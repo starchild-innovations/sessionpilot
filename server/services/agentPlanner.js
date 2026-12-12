@@ -12,6 +12,7 @@
 
 const { buildTools } = require('./toolRegistry');
 const { buildAgentContext } = require('./agentContext');
+const { hasTrack, needsNamedTrack } = require('./planDescriber');
 
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch (_e) { /* optional dependency */ }
@@ -27,7 +28,7 @@ To CHANGE the session you call WRITE tools (arm/record/create/workflow_*/etc). T
 
 Guidelines:
 - Be concise and concrete; mention real track/section names from the state.
-- Never invent track ids - read the state to find them, or omit trackId to mean the selected track.
+- Never invent track ids - read the state to find them, or omit trackId to mean the selected track. Plugin tools (removeFx, toggleFxBypass, setFxParameter, setFxPreset) and loadTrackTemplate always need a trackId: a plugin's index only means something on its own track.
 - If the request is a question, answer it from the reads and propose no writes.
 - If the request is ambiguous, ask one clarifying question and propose no writes.`;
 
@@ -65,20 +66,25 @@ async function runAgent({ client, bridge, message, history = [] }) {
   ];
 
   const proposedActions = [];
+  // Steps sent back to Claude because they named no track (see below).
+  const trackless = new Map();
   let finalText = '';
+  let finished = false;
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     // Thinking counts toward max_tokens on current Claude models, so leave room for it.
     const resp = await active.messages.create({ model: MODEL, max_tokens: 16000, system, tools, messages });
     if (resp.stop_reason === 'max_tokens' || resp.stop_reason === 'refusal') {
-      console.warn(`[agent] Claude stopped with ${resp.stop_reason}; falling back if nothing usable came back`);
+      // The steps that did arrive are only part of the plan, so none are shown.
+      console.warn(`[agent] Claude stopped with ${resp.stop_reason}; falling back to Default mode`);
+      return null;
     }
 
     const textParts = (resp.content || []).filter((c) => c.type === 'text').map((c) => c.text);
     if (textParts.length) finalText = textParts.join('\n').trim();
 
     const toolUses = (resp.content || []).filter((c) => c.type === 'tool_use');
-    if (toolUses.length === 0) break;
+    if (toolUses.length === 0) { finished = true; break; }
 
     messages.push({ role: 'assistant', content: resp.content });
 
@@ -93,7 +99,17 @@ async function runAgent({ client, bridge, message, history = [] }) {
         const toolResult = { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out).slice(0, 6000) };
         if (isError) toolResult.is_error = true;
         toolResults.push(toolResult);
+      } else if (def && def.kind === 'write' && needsNamedTrack(tu.name) && !hasTrack(tu.input || {})) {
+        // Give Claude the chance to name the track before the user is asked.
+        trackless.set(tu.name, def.toAction(tu.input || {}));
+        toolResults.push({
+          type: 'tool_result',
+          tool_use_id: tu.id,
+          is_error: true,
+          content: JSON.stringify({ error: `Not added to the plan: ${tu.name} needs the trackId of the track it is for. Read the session state, then call it again.` })
+        });
       } else if (def && def.kind === 'write') {
+        trackless.delete(tu.name);
         proposedActions.push(def.toAction(tu.input || {}));
         toolResults.push({
           type: 'tool_result',
@@ -111,15 +127,24 @@ async function runAgent({ client, bridge, message, history = [] }) {
     }
     messages.push({ role: 'user', content: toolResults });
 
-    if (resp.stop_reason !== 'tool_use') break;
+    if (resp.stop_reason !== 'tool_use') { finished = true; break; }
   }
 
-  // Nothing usable (a cut-off or declined reply): return null so the caller
-  // falls back to Default-mode rules instead of claiming the work is done.
+  // Still without a track: keep the step, so the user is asked which one.
+  proposedActions.push(...trackless.values());
+
+  // Nothing usable came back: return null so the caller falls back to
+  // Default-mode rules instead of claiming the work is done.
   if (!finalText && proposedActions.length === 0) return null;
 
+  // Nothing has run at this point, so never say "Done".
+  let text = finalText || 'Here is the plan. Nothing has run yet.';
+  if (!finished && proposedActions.length > 0) {
+    text += `\n\nClaude was still working after ${MAX_TURNS} rounds, so this plan may be missing steps.`;
+  }
+
   return {
-    message: finalText || 'Done.',
+    message: text,
     proposedActions,
     requiresConfirmation: proposedActions.length > 0
   };

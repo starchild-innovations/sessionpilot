@@ -9,8 +9,30 @@ const DEFAULT_FALLBACK_MESSAGE =
 // A hello and nothing else.
 const BARE_GREETING = /^\s*(?:hey|hi|hello|sup|yo)(?:\s+there)?[\s!.,?]*$/i;
 
+// A command about the plugins on a track: "remove the delay from lead vocal",
+// "bypass the compressor", "take the reverb off the vocal". The voice router has the
+// same list and sends these here.
+const FX_WORDS = 'reverb|verb|delay|echo|eq|equali[sz]er|comp|compressor|compression|limiter|de-?esser|gate|saturator|saturation|distortion|synth|rea(?:comp|xcomp|eq|delay|verb|verbate|synth|gate|limit|tune|pitch|fir)';
+const FX_THING = `(?:(?:${FX_WORDS})s?|plug-?ins?|fx|effects?)`;
+const FX_COMMAND_RE = new RegExp(
+  `^\\s*(?:(?:please|can|could|would|will|you)\\s+)*(?:(?:remove|delete|get\\s+rid\\s+of|bypass|un-?bypass|disable|enable|re-?enable)\\b.*\\b${FX_THING}\\b`
+  + `|take\\s+(?:the|my|all|that|this)\\b.*\\b${FX_THING}\\b.*\\boff\\b)`, 'i');
+const FX_LIST_QUESTION_RE = /\b(?:what|which)\s+(?:plug-?ins?|fx|effects?)\s+(?:are|is|do|does|has|have)\b/i;
+
 // Intent patterns - array of { patterns: RegExp[], intent, workflow?, actionType }
 const INTENT_PATTERNS = [
+  // Plugin commands first: "remove the reverb from the cue mix" is about a plugin.
+  {
+    patterns: [FX_COMMAND_RE],
+    intent: 'manage_fx_chain', actionType: 'needs_confirmation'
+  },
+  // "what plugins are on the vocal?": a question, answered from the session
+  {
+    patterns: [FX_LIST_QUESTION_RE],
+    intent: 'list_fx', actionType: 'advice',
+    skipIf: (message) => /\b(?:should|best|good|recommend|param\w*|knobs?)\b/i.test(message)
+  },
+
   // Vocal setup intents
   {
     patterns: [/set\s*(me\s*)?up.*vocal/i, /create.*lead\s*vocal/i, /new.*vocal\s*track/i, /record\s*vocals?/i, /vocal\s*setup/i],
@@ -101,7 +123,7 @@ const INTENT_PATTERNS = [
   // FX chain management
   {
     patterns: [/fx\s*chain/i, /plug-?ins?/i, /effect/i, /add.*(?:comp|eq|reverb|delay)/i, /remove.*fx/i, /bypass.*fx/i, /show.*fx/i, /what.*fx/i, /manage.*fx/i, /\b(remove|bypass|disable)\s+(the\s+)?\w*\s*(reverb|delay|eq|comp|compressor|limiter|saturator|plugin|effect)\b/i],
-    intent: 'manage_fx_chain', workflow: 'manageFxChain', actionType: 'needs_confirmation'
+    intent: 'manage_fx_chain', actionType: 'needs_confirmation'
   },
 
   // Batch recording
@@ -677,6 +699,13 @@ function extractArgs(message, intent) {
       if (calledMatch) return { name: calledMatch[1].trim() };
       const quotedMatch = message.match(/(?:create|new|add)\s*(?:a\s*)?track\s*["'](.+?)["']/i);
       if (quotedMatch) return { name: quotedMatch[1] };
+      // "create track Harmony", as the Help window shows it. "create a track for the
+      // bass" or "add a track here" describes the track; it doesn't name it.
+      const plainMatch = message.match(/^\s*(?:please\s+)?(?:create|add|new)\s+(?:a\s+)?(?:new\s+)?track\s+(?!(?:for|to|with|and|here|please|now|under|below|above|before|after|in|on|at|from|then|that|so)\b)(.+?)[\s.!?]*$/i);
+      if (plainMatch) {
+        const name = plainMatch[1].replace(/\s+(?:please|now|for me)$/i, '').trim();
+        if (name) return { name };
+      }
       return {};
     }
 
@@ -1050,6 +1079,183 @@ function extractArgs(message, intent) {
   }
 }
 
+const FX_ORDINALS = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2, fourth: 3, '4th': 3 };
+
+/**
+ * Read a plugin command: { verb, plugins, slot, all, track }.
+ * verb is 'remove', 'bypass', 'enable', 'add' or 'list'; plugins are the names the
+ * user said; track is the words that name the track ('' when none were said).
+ */
+function parseFxCommand(message) {
+  const said = spokenTrackNumbers(String(message || ''))
+    .replace(/[\s.!?]+$/, '')
+    .replace(/\s+(?:please|now|for me)$/i, '')
+    .replace(/^\s*(?:(?:please|can|could|would|will|you)\s+)*/i, '');
+  const VERBS = [
+    [/^(?:remove|delete|get\s+rid\s+of|take)\s+/i, 'remove'],
+    [/^(?:un-?bypass|re-?enable|enable)\s+/i, 'enable'],
+    [/^(?:bypass|disable)\s+/i, 'bypass'],
+    [/^(?:add|load|put|insert|apply)\s+/i, 'add']
+  ];
+  const found = VERBS.find(([re]) => re.test(said));
+  const verb = found ? found[1] : 'list';
+  let rest = found ? said.replace(found[0], '') : said;
+
+  let track = '';
+  const split = rest.match(/^(.*?)\s+(?:off\s+of|from|off|onto|on|to|in|for)\s+(.+)$/i);
+  if (split) { rest = split[1]; track = split[2]; }
+  rest = rest.replace(/\s+off$/i, '');
+  if (verb === 'list' || verb === 'add') return { verb, plugins: [], slot: null, all: false, track, said: rest };
+
+  const slotMatch = rest.match(/\b(?:plug-?in|fx|effect|slot)\s+(?:number\s+)?(\d+)\b/i);
+  const thing = new RegExp(`\\b${FX_THING}\\b`, 'gi');
+  if (!track) {
+    // "remove the lead vocal's delay": the words that are not the plugin name the track.
+    track = rest.replace(thing, ' ').replace(/\b\d+\b/g, ' ')
+      .replace(/\b(?:the|my|a|an|all|of|every|both|chain|number|slot|and|this|that|these|those|first|second|third|fourth|1st|2nd|3rd|4th)\b/gi, ' ')
+      .replace(/'s?\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (track) rest = (rest.match(new RegExp(`(?:\\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\\s+)?\\b${FX_THING}\\b`, 'gi')) || []).join(' and ');
+  }
+  const plugins = rest.split(/\s*,\s*|\s+and\s+/i)
+    .map((part) => part.replace(/\b(?:the|my|a|an|all|of|every|both|this|that|these|those|plug-?ins?|fx|effects?|chain|number|slot)\b/gi, ' ').replace(/\s+/g, ' ').trim())
+    .filter((part) => part && !(slotMatch && /^\d+$/.test(part)));
+  const one = /\b(?:plug-?in|effect)\b/i.test(rest) && !/\b(?:all|every)\b/i.test(rest);
+  return {
+    verb,
+    plugins,
+    slot: slotMatch && !plugins.length ? parseInt(slotMatch[1], 10) : null,
+    all: !plugins.length && !slotMatch && !one,
+    track
+  };
+}
+
+// The track a plugin command is for. Words that name no track are asked about;
+// only "it", "this track" or no words at all mean the selected track.
+async function fxTrack(bridge, words) {
+  const phrase = String(words || '').trim();
+  if (!phrase || /^(?:(?:this|that|the|my|selected|current)\s*)*(?:track|one|it|channel)?$/i.test(phrase)) {
+    const selected = await bridge.getSelectedTrack();
+    return selected && selected.ok && selected.data
+      ? { track: selected.data }
+      : { ask: 'Which track? Name one, or select it first.' };
+  }
+  const target = await targetTrack(bridge, phrase);
+  if (target.ambiguous || target.unknown || target.noNumber || target.multi || target.conflict || target.sendAsk) {
+    return { ask: whichTrackReply(target) };
+  }
+  const numbered = / tracks? \d+ /.test(messageText(phrase));
+  if (!target.ok || !target.data || (!numbered && !scoreNamedTracks([target.data], messageText(phrase)).length)) {
+    return { ask: `I don't see a track called "${phrase}". Say a track's name or number.` };
+  }
+  return { track: target.data };
+}
+
+async function handleFxCommand(bridge, matched, message, baseContext) {
+  const { listWords } = require('../workflows/manageFxChain');
+  const reply = (text) => buildResponse(text, [], 'advice', baseContext);
+  // "delete the reverb track": a track that is called after an effect, not a plugin.
+  if (new RegExp(`\\b${FX_THING}\\s+(?:tracks?|bus|buss|return|send|channel|folder)\\s*[.!?]*\\s*$`, 'i').test(message)
+    && !/\s(?:from|off|on|in|for|onto|to)\s/i.test(message)
+    && /^\s*(?:(?:please|can|could|would|will|you)\s+)*(?:remove|delete|get\s+rid|bypass|un-?bypass|disable|enable|re-?enable|take)\b/i.test(message)) {
+    return reply('That sounds like a track, and I can\'t remove or bypass a whole track; do that in REAPER. To change a plugin, name it and its track, like "remove the delay from Lead Vocal".');
+  }
+  const command = matched.intent === 'list_fx' ? { ...parseFxCommand(message), verb: 'list' } : parseFxCommand(message);
+
+  let target = await fxTrack(bridge, command.track);
+  if (command.verb === 'list' && !command.track) {
+    // "show the lead vocal's plugins": a name without "on"
+    const named = await bridge.listTracks();
+    const scored = named && Array.isArray(named.data) ? scoreNamedTracks(named.data, messageText(command.said.replace(/'s\b/g, ''))) : [];
+    if (scored.length) target = await fxTrack(bridge, scored[0].track.name);
+  }
+  if (target.ask) return reply(target.ask);
+  const track = target.track;
+  const trackName = track.name || `Track ${track.index + 1}`;
+
+  const result = await bridge.getTrackFx({ trackId: track.id });
+  if (!result || result.ok === false) return reply(`I couldn't read the plugins on "${trackName}", so nothing was changed.`);
+  const fx = (result.data && result.data.fx) || [];
+  const listed = listWords(trackName, fx);
+
+  if (command.verb === 'list') {
+    return reply(fx.length ? `${listed} To change one, say something like "bypass plugin 1 on ${trackName}" or "remove plugin 1 from ${trackName}".` : listed);
+  }
+
+  if (command.verb === 'add') {
+    const chains = await bridge.listAvailableFxChains();
+    const names = (chains && chains.ok !== false && Array.isArray(chains.data) && chains.data) || [];
+    const chain = names.find((name) => String(message).toLowerCase().includes(name.toLowerCase()));
+    if (!chain) {
+      return reply(`I can't add a plugin yet; add it in REAPER's FX window. I can list, bypass or remove the plugins on a track, and change their settings.${names.length ? ` In this session I can also load a saved FX chain: ${names.join(', ')}.` : ''}`);
+    }
+    return buildResponse(`I'll load the "${chain}" FX chain onto "${trackName}".`, [{
+      type: 'loadFxChain',
+      args: { trackId: track.id, trackIndex: track.index, fxChainName: chain, expect: { trackName: track.name || '' } },
+      label: `Load FX chain "${chain}" onto "${trackName}"`,
+      riskLevel: 'medium',
+      requiresConfirmation: true
+    }], matched.actionType, baseContext);
+  }
+
+  const verb = command.verb;
+  if (!fx.length) return reply(`"${trackName}" has no plugins, so there is nothing to ${verb}.`);
+
+  const chosen = new Set();
+  if (command.all) {
+    fx.forEach((f, i) => chosen.add(i));
+  } else if (command.slot !== null) {
+    if (!fx[command.slot - 1]) return reply(`"${trackName}" has no plugin ${command.slot}, so nothing was changed. ${listed}`);
+    chosen.add(command.slot - 1);
+  } else if (!command.plugins.length) {
+    if (fx.length > 1) return reply(`Which plugin should I ${verb}? ${listed}`);
+    chosen.add(0);
+  }
+  for (const said of command.plugins) {
+    const words = said.split(' ');
+    const ordinal = words.length > 1 ? FX_ORDINALS[words[0].toLowerCase()] : undefined;
+    const wanted = ordinal === undefined ? said : words.slice(1).join(' ');
+    const single = wanted.replace(/s$/i, '');
+    const hits = fx.map((f, i) => i).filter((i) => fxNameMatches(fx[i].name, wanted) || fxNameMatches(fx[i].name, single));
+    if (!hits.length || (ordinal !== undefined && hits[ordinal] === undefined)) {
+      return reply(`I don't see a plugin matching "${said}" on "${trackName}", so nothing was changed. ${listed}`);
+    }
+    if (ordinal === undefined && hits.length > 1) {
+      return reply(`More than one plugin on "${trackName}" matches "${said}": ${hits.map((i) => `${fx[i].name} (plugin ${i + 1})`).join(', ')}. Say which, like "${verb} plugin ${hits[0] + 1} ${verb === 'remove' ? 'from' : 'on'} ${trackName}".`);
+    }
+    chosen.add(hits[ordinal === undefined ? 0 : ordinal]);
+  }
+
+  // Last plugin first, so removing one does not move the next.
+  let slots = [...chosen].sort((a, b) => b - a);
+  if (verb !== 'remove') {
+    const already = verb === 'bypass';
+    slots = slots.filter((i) => Boolean(fx[i].bypassed) !== already).reverse();
+    if (!slots.length) return reply(`${already ? 'Already bypassed' : 'Not bypassed'}, so there is nothing to change. ${listed}`);
+  }
+  const doing = { remove: ['Remove', 'from'], bypass: ['Bypass', 'on'], enable: ['Enable', 'on'] }[verb];
+  const actions = slots.map((i) => ({
+    type: verb === 'remove' ? 'removeFx' : 'toggleFxBypass',
+    args: {
+      trackId: track.id,
+      trackIndex: track.index,
+      fxIndex: i,
+      ...(verb === 'remove' ? {} : { bypassed: verb === 'bypass' }),
+      expect: { trackName: track.name || '', fxName: fx[i].name }
+    },
+    label: `${doing[0]} "${fx[i].name}" (plugin ${i + 1}) ${doing[1]} "${trackName}"`,
+    riskLevel: verb === 'remove' ? 'medium' : 'low',
+    requiresConfirmation: true
+  }));
+  const names = slots.map((i) => `"${fx[i].name}"`).join(', ');
+  return buildResponse(`${doing[0]} ${names} ${doing[1]} "${trackName}"? Click Confirm to apply.`, actions, matched.actionType, baseContext);
+}
+
+// The octave a scale or chord uses when the message names none.
+async function defaultOctave() {
+  const { preferredOctave } = await require('./userProfile').load();
+  return Number.isInteger(preferredOctave) && preferredOctave >= 0 && preferredOctave <= 9 ? preferredOctave : 4;
+}
+
 /**
  * Handle non-workflow (direct action) intents.
  */
@@ -1061,6 +1267,10 @@ async function handleDirectAction(bridge, matched, message) {
   };
 
   switch (matched.intent) {
+    case 'manage_fx_chain':
+    case 'list_fx':
+      return handleFxCommand(bridge, matched, message, baseContext);
+
     case 'arm_track': {
       const selected = await targetTrack(bridge, message);
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
@@ -1564,7 +1774,7 @@ async function handleDirectAction(bridge, matched, message) {
         if (update.field === 'notes') {
           await userProfile.addNote(update.value);
           return buildResponse(
-            `Got it — I'll remember: "${update.value}". I'll factor this into future session suggestions.`,
+            `Got it — I'll remember: "${update.value}". With an Anthropic key set, Claude is sent your three newest notes; the built-in rules don't use them.`,
             [], 'advice', { ...baseContext, profileUpdated: true }
           );
         }
@@ -1578,8 +1788,11 @@ async function handleDirectAction(bridge, matched, message) {
           genre: 'genre'
         };
         const label = labels[update.field] || update.field;
+        const usedFor = update.field === 'preferredOctave'
+          ? 'Scales and chords will use it unless you name another octave.'
+          : 'With an Anthropic key set, Claude takes it into account; the built-in rules don\'t use it yet.';
         return buildResponse(
-          `Got it — I'll remember your ${label}: "${update.value}". This will inform all future session suggestions.`,
+          `Got it — I'll remember your ${label}: "${update.value}". ${usedFor}`,
           [], 'advice', { ...baseContext, profileUpdated: true }
         );
       } catch (e) {
@@ -1600,10 +1813,11 @@ async function handleDirectAction(bridge, matched, message) {
         );
       }
 
+      const octave = args.octave ?? await defaultOctave();
       let normalizedChords;
       try {
         normalizedChords = args.chordNames.map(name => musicTheory.normalizeChordName(name));
-        normalizedChords.forEach(name => musicTheory.resolveChord(name, args.octave || 4));
+        normalizedChords.forEach(name => musicTheory.resolveChord(name, octave));
       } catch (e) {
         return buildResponse(
           `Couldn't resolve one of those chords: ${e.message}. Try standard names like C, Am, Dm7, G7.`,
@@ -1612,7 +1826,7 @@ async function handleDirectAction(bridge, matched, message) {
       }
 
       const progression = musicTheory.buildChordProgression(normalizedChords, {
-        octave: args.octave || 4,
+        octave,
         beatsPerChord: args.beatsPerChord || 4,
         velocity: args.velocity || 96,
         channel: 0
@@ -1659,7 +1873,7 @@ async function handleDirectAction(bridge, matched, message) {
       let scaleNotes;
       try {
         scaleNotes = musicTheory.buildScaleRun(args.scaleName, {
-          octave: args.octave || 4,
+          octave: args.octave ?? await defaultOctave(),
           beatsPerNote: args.beatsPerNote || 1,
           velocity: args.velocity || 80,
           channel: 0

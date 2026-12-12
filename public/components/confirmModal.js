@@ -30,7 +30,7 @@ window.SessionPilot.ConfirmModal = (() => {
       return `
         <div class="confirm-action-item">
           <span class="risk-badge risk-${risk}">${risk}</span>
-          <span class="action-label">${escapeHtml(a.label || a.action || 'Action')}</span>
+          <span class="action-label">${escapeHtml(a.label || a.action || a.type || 'Action')}</span>
           <span class="action-desc">${escapeHtml(a.description || '')}</span>
         </div>
       `;
@@ -156,15 +156,18 @@ window.SessionPilot.ConfirmModal = (() => {
       });
     }
 
-    // Close on Escape key
+    // Close on Escape. Caught on the way down (capture) and stopped here, so the
+    // same key press does not also reach the "Esc stops the transport" shortcut.
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         const modal = document.getElementById('confirm-modal');
         if (modal && !modal.classList.contains('hidden')) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
           hide();
         }
       }
-    });
+    }, true);
 
     // Listen for workflow progress
     State().on('workflowProgress', renderProgress);
