@@ -117,7 +117,7 @@ window.SessionPilot.VoiceControl = (() => {
       return false;
     }
 
-    const pendingReply = VoiceRouter().interpretPendingReply(transcript);
+    const pendingReply = await PendingActions().interpretReply(transcript);
     if (pendingReply === 'none') return false;
 
     if (pendingReply === 'cancel') {

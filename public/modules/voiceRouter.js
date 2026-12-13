@@ -33,11 +33,29 @@ window.SessionPilot.VoiceRouter = (() => {
     return /^(no|nope|cancel|stop|never mind|dismiss|skip it|abort|don t do that|do not do that)$/.test(text);
   }
 
-  function interpretPendingReply(transcript) {
+  // Typed answers can be shorter than spoken ones: "ok" from the microphone may be
+  // anybody in the room, but "ok" typed under a proposal is an answer to it.
+  function isTypedConfirmation(text) {
+    return /^(y|ok|okay|k|sure|yup|apply|apply it|go for it|do that|do this|run|run the plan|confirm it|confirm plan|confirm the plan|execute all|execute it|looks good|that s right|correct)$/.test(text);
+  }
+
+  function isTypedCancel(text) {
+    return /^(n|nah|no thanks|cancel it|cancel that|cancel plan|cancel the plan|dismiss it|forget it|nevermind|don t|scrap that|no don t|no cancel)$/.test(text);
+  }
+
+  function interpretPendingReply(transcript, options = {}) {
     const normalized = normalizeText(transcript);
     if (!normalized) return 'none';
     if (isCancelPhrase(normalized)) return 'cancel';
     if (isConfirmationPhrase(normalized)) return 'confirm';
+    if (options.typed) {
+      if (isTypedCancel(normalized)) return 'cancel';
+      // "yes please", "yes thanks". ("Thanks" or "ok thanks" alone is not a yes.)
+      if (/^(?:yes|yeah|yep|yup|sure) (?:please|thanks|thank you)$/.test(normalized)) return 'confirm';
+      // "ok, do it", "yes run it please"
+      const rest = normalized.replace(/^(?:yes|yeah|yep|yup|ok|okay|sure)\s+/, '').replace(/\s+please$/, '');
+      if (isConfirmationPhrase(rest) || isTypedConfirmation(rest)) return 'confirm';
+    }
     return 'none';
   }
 
@@ -850,6 +868,8 @@ window.SessionPilot.VoiceRouter = (() => {
     }
 
     if (/\b(comp|takes?)\b/.test(text) && /\b(review|pick|choose|comp)\b/.test(text)) {
+      // "comp the takes on the drums": the server finds the track that was named.
+      if (/\b(?:on|for|from|of)\s+\w/.test(text)) return { kind: 'fallback' };
       return previewWorkflow('compTakes', {}, 'Reviewing takes for comping.');
     }
 

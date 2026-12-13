@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
+const trackWords = require('./trackWords');
 
 module.exports = {
   name: 'sessionNotes',
@@ -7,7 +8,7 @@ module.exports = {
   async preview(bridge, args = {}) {
     const { note = 'Session note', position, trackId } = args;
     const positionLabel = position !== undefined ? `position ${position}s` : 'the current cursor position';
-    const trackLabel = trackId ? ` on track ${trackId}` : '';
+    const trackLabel = trackId ? ` on ${await trackWords(bridge, trackId, 'that track')}` : '';
 
     const proposedActions = [
       {
@@ -35,7 +36,7 @@ module.exports = {
 
     return {
       workflow: 'sessionNotes',
-      summary: `Added session note: '${note}'`,
+      summary: `I'll add a session note: '${note}'`,
       requiresConfirmation: false,
       proposedActions,
       checklist: [
@@ -90,7 +91,7 @@ module.exports = {
       proposedActions: [],
       checklist: [
         `Insert marker: "${note}" at ${positionLabel}`,
-        trackId ? `Add track note on track ${trackId}` : null
+        trackId ? `Add track note on ${await trackWords(bridge, trackId, 'that track')}` : null
       ].filter(Boolean),
       expectedOutcome: `Note marker placed at ${positionLabel}. Visible in timeline for reference.`,
       executedActions

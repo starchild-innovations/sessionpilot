@@ -11,15 +11,7 @@ const intakeService = require('./intakeService');
 const { runAgent, isAgentAvailable } = require('./agentPlanner');
 const userProfile = require('./userProfile');
 const { describePlan, needsNamedTrack, riskOf } = require('./planDescriber');
-
-// Intents cheap and unambiguous enough to always run deterministically,
-// even in AI mode (instant + free) - no need to round-trip through the agent.
-const FAST_PATH_INTENTS = new Set([
-  'transport_play', 'transport_stop', 'transport_pause', 'transport_record',
-  'transport_goto_start', 'transport_goto_end', 'transport_goto_bar',
-  'arm_track', 'disarm_track', 'mute_track', 'solo_track', 'toggle_monitoring',
-  'undo', 'redo', 'goto_marker'
-]);
+const { FAST_PATH_INTENTS, isInstantCommand } = require('./instantCommands');
 
 // Turns the agent's __workflow__ placeholders into something that can run.
 // A workflow's preview steps describe what it will do; they are not commands
@@ -319,7 +311,7 @@ module.exports = {
     const extractedArgs = matchedIntent ? aiOrchestrator.extractArgs(message, matchedIntent.intent) : {};
 
     // A command that would change the session can't run without REAPER: say so,
-    // instead of replying "Rolling playback." and letting the command time out.
+    // instead of replying "I'll start playback." and letting the command time out.
     const connection = (contextSnapshot && contextSnapshot.connection) || {};
     if (matchedIntent && matchedIntent.actionType !== 'advice' && connection.connected === false) {
       return createAssistantResponse({
@@ -466,6 +458,13 @@ module.exports = {
     if (response && aiOrchestrator.isQuestion(message) && Array.isArray(response.proposedActions) && response.proposedActions.length) {
       response.proposedActions = response.proposedActions.map((a) => ({ ...a, requiresConfirmation: true }));
       response.requiresConfirmation = true;
+    }
+
+    // A typed "stop", "arm the vocal" or "mute the drums" runs at once, in both modes.
+    // The page only acts on this for a single action that needs no confirmation.
+    if (response && response.context && response.context.route === 'rule_based' && !response.requiresConfirmation
+      && (response.proposedActions || []).length === 1 && matchedIntent && isInstantCommand(message, matchedIntent.intent)) {
+      response.context.instant = true;
     }
 
     // Default-mode planner/advisor errors (with a key set) are explained once per session.

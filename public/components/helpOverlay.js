@@ -80,6 +80,10 @@ window.SessionPilot.HelpOverlay = (() => {
             </div>
             <p class="help-note">Keyboard shortcuts are active when the chat input is not focused.</p>
           </div>
+          <div class="help-section">
+            <h4>Typing and Speaking</h4>
+            <p class="help-note">Transport, go to, arm, monitor, mute, solo, undo and redo run at once, typed or spoken. Other typed commands are shown first: click the button, or type "yes" to run them or "cancel" to drop them.</p>
+          </div>
           ${VOICE_COMMANDS.map(cat => `
             <div class="help-section">
               <h4>${cat.category}</h4>

@@ -83,6 +83,44 @@ window.SessionPilot.Chat = (() => {
     return context;
   }
 
+  const WAITING_HINT = 'Nothing has run yet. Use the buttons below, or type "yes" or "cancel".';
+
+  /**
+   * A typed "yes" or "cancel" answers the proposal on screen. Returns false when
+   * nothing is waiting or the message is something else.
+   */
+  async function answerPending(message) {
+    const pending = State().get('pendingActions');
+    if (!pending || !pending.actions || pending.actions.length === 0) return false;
+
+    const reply = await PendingActions().interpretReply(message, { typed: true });
+    if (reply === 'none') return false;
+
+    State().addChatMessage('user', message, { source: 'text' });
+
+    if (PendingActions().isRunning(pending)) {
+      State().addChatMessage('assistant', reply === 'cancel'
+        ? 'That is already running, so it can\'t be cancelled here.'
+        : 'That is already running.');
+      return true;
+    }
+
+    if (reply === 'cancel') {
+      PendingActions().cancel('Okay, cancelled.');
+      return true;
+    }
+
+    try {
+      await PendingActions().execute(pending, {
+        label: (pending.context && (pending.context.workflow || pending.context.actionType)) || 'Typed confirmation'
+      });
+    } catch (error) {
+      console.error('Typed confirmation failed:', error);
+      State().addChatMessage('assistant', 'I could not complete that. Check that the server is running.');
+    }
+    return true;
+  }
+
   async function sendMessage(message, options = {}) {
     const trimmed = (message || '').trim();
     if (!trimmed) return null;
@@ -106,17 +144,26 @@ window.SessionPilot.Chat = (() => {
         // Nothing has run yet when a reply arrives, so it never says "Done".
         const assistantMsg = response.message || (response.data && response.data.message)
           || (proposedActions.length ? 'Here is what I would do. Nothing has run yet.' : 'The reply came back empty. Try again?');
+        const context = response.context || (response.data && response.data.context) || {};
         const responseRoute = (response.context && response.context.route) || null;
+        const requiresConfirmation = response.requiresConfirmation != null
+          ? response.requiresConfirmation
+          : (response.data && response.data.requiresConfirmation);
+        const typed = (options.source || 'text') === 'text';
+        const inChain = typeof options.collectPending === 'function';
+        // A typed "stop", "arm the vocal" or "mute the drums" runs at once (the server
+        // marks these). Its one reply is the result, so it never says more than happened.
+        const instant = typed && !inChain && Boolean(context.instant) && !requiresConfirmation && proposedActions.length === 1;
+        const waits = typed && !inChain && !instant && !options.autoExecuteSafeActions && proposedActions.length > 0;
 
-        State().addChatMessage('assistant', assistantMsg, {
-          actions: proposedActions,
-          route: responseRoute
-        });
+        if (!instant) {
+          State().addChatMessage('assistant', waits ? `${assistantMsg}\n\n${WAITING_HINT}` : assistantMsg, {
+            actions: proposedActions,
+            route: responseRoute
+          });
+        }
 
         if (proposedActions.length > 0) {
-          const requiresConfirmation = response.requiresConfirmation != null
-            ? response.requiresConfirmation
-            : (response.data && response.data.requiresConfirmation);
           const pending = {
             actions: proposedActions,
             context: derivePendingContext(response, proposedActions),
@@ -126,7 +173,15 @@ window.SessionPilot.Chat = (() => {
             isPlan: proposedActions.length > 1
           };
 
-          if (typeof options.collectPending === 'function') {
+          if (instant) {
+            if (context.notice) State().addChatMessage('assistant', context.notice);
+            const result = await PendingActions().execute(pending, {
+              label: proposedActions[0].label || proposedActions[0].type,
+              successMessage: context.doneMessage,
+              keepWaiting: true
+            });
+            response.clientExecuted = Boolean(result && result.ok !== false);
+          } else if (inChain) {
             // One part of a typed "… then …" chain: the caller gathers every
             // part into a single plan instead of each part replacing the last.
             options.collectPending(pending);
@@ -148,7 +203,7 @@ window.SessionPilot.Chat = (() => {
                 );
               }
             } else {
-              const result = await PendingActions().execute(pending, { label });
+              const result = await PendingActions().execute(pending, { label, successMessage: context.doneMessage });
               response.clientExecuted = Boolean(result && result.ok !== false);
             }
           } else {
@@ -279,6 +334,8 @@ window.SessionPilot.Chat = (() => {
 
     if (collected.length === 0) return;
 
+    State().addChatMessage('assistant', WAITING_HINT);
+
     if (collected.length === 1) {
       State().set('pendingActions', collected[0]);
       return;
@@ -301,16 +358,16 @@ window.SessionPilot.Chat = (() => {
     input.value = '';
     input.focus();
 
-    const parts = splitChainedCommands(message);
-    if (parts.length > 1) {
-      // Queue behind anything already being sent, like a single message.
-      sendQueue = sendQueue
-        .catch(() => null)
-        .then(() => sendChain(parts, message));
-      sendQueue.catch(() => null);
-    } else {
-      queueMessage(message, { source: 'text' }).catch(() => null);
-    }
+    // Queue behind anything already being sent: the proposal a "yes" answers may
+    // still be on its way.
+    sendQueue = sendQueue
+      .catch(() => null)
+      .then(async () => {
+        if (await answerPending(message)) return null;
+        const parts = splitChainedCommands(message);
+        return parts.length > 1 ? sendChain(parts, message) : sendMessage(message, { source: 'text' });
+      });
+    sendQueue.catch(() => null);
   }
 
   function init() {

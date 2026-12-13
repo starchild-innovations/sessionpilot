@@ -143,6 +143,7 @@ window.SessionPilot.WS = (() => {
             type: 'execution'
           });
         }
+        State().emit('actionExecuted', msg.data);
         refresh();
         break;
 

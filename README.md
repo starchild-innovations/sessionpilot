@@ -37,7 +37,7 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Keyboard shortcuts (Space, R, Home, End, Esc)
 - Volume and pan control via voice commands, chat, or UI sliders
 - Plugin management per track: list ("show the plugins on lead vocal"), remove ("remove the delay from lead vocal"), bypass, and parameter control. SessionPilot can't add a plugin yet. Loading a saved FX chain or track template works in the simulated session only; the REAPER script can't load them yet, and SessionPilot says so instead of reporting it done
-- FX parameter control with real-time sliders (EQ freq, compressor threshold, etc.)
+- FX parameter control with sliders (EQ freq, compressor threshold, etc.): click a plugin in the Selected Track panel to see its first 12 settings
 - MIDI/instrument track creation with automatic input routing
 - Session templates: save a session's track layout (names, colours, levels, pan), markers and regions, and add them to another session
 - Track organization with folder management, color-coding, and rough mixing
@@ -70,7 +70,7 @@ Deterministic, regex-first command routing with a narrow LLM fallback for ambigu
 
 ### AI Engineer mode
 
-Routes non-trivial requests to an LLM agent (`claude-sonnet-5-5` by default, set by `ANTHROPIC_MODEL`, with prompt caching to keep cost down) that can inspect live session state — tracks, FX, takes, transport — and propose a multi-step plan for you to review before anything runs. Trivial, unambiguous commands (play, stop, arm, mute, solo, undo/redo, transport navigation, etc.) still execute instantly and deterministically even while in AI mode — they don't need to go through the agent. Reads (inspecting the session) happen automatically as the agent reasons; any action that changes your session always requires your confirmation first. Each step is listed with the track, plugin and value it will act on, worked out by SessionPilot and not taken from Claude's wording. If a plugin step names no track, you are asked which one.
+Routes non-trivial requests to an LLM agent (`claude-sonnet-5-5` by default, set by `ANTHROPIC_MODEL`, with prompt caching to keep cost down) that can inspect live session state — tracks, FX, takes, transport — and propose a multi-step plan for you to review before anything runs. Trivial, unambiguous commands (play, stop, arm, mute, solo, undo/redo, transport navigation, etc.) still execute instantly and deterministically, typed or spoken, even while in AI mode — they don't need to go through the agent. Reads (inspecting the session) happen automatically as the agent reasons; any action the agent proposes always requires your confirmation first. Each step is listed with the track, plugin and value it will act on, worked out by SessionPilot and not taken from Claude's wording. If a plugin step names no track, you are asked which one.
 
 Each message goes to Claude on its own, without the earlier chat. If Claude answers with a question, send the whole request again with the answer in it.
 
@@ -243,7 +243,7 @@ A workflow runs as a whole when you confirm it. If REAPER refuses a step or stop
 
 ## Direct Actions
 
-These actions have no workflow preview. Spoken, a safe action runs at once. Typed, it is shown as a proposed action and runs when you click **Execute All**:
+These actions have no workflow preview. Spoken, a safe action runs at once. Typed, these run at once too, in both modes, when the message is that command and nothing else: play, stop, pause, record, go to a bar, a section, the start or the end, arm, disarm, monitoring, mute, solo, undo and redo. Anything else you type is shown as a proposed action and runs when you click **Execute All** or type "yes"; type "cancel" to drop it. While REAPER is playing or recording, "stop" always means the transport:
 
 | Action | Description |
 |--------|-------------|
@@ -417,7 +417,7 @@ You can chain multiple commands with "then":
 - "Go to bar 8 then hit play"
 - "Stop then go to start"
 
-Typed, a chain becomes one plan that lists every step; click **Confirm plan** and the steps run in the order you typed them. Spoken, each part runs in turn, as if you had said it on its own. Either way the chain stops at a part SessionPilot can't act on (a track it can't find, for example) and tells you what it left out. Each part is worked out before the earlier ones have run, so "create a track called Harmony then arm Harmony" stops at the second part; send that one afterwards.
+Typed, a chain becomes one plan that lists every step; click **Confirm plan**, or type "yes", and the steps run in the order you typed them. Spoken, each part runs in turn, as if you had said it on its own. Either way the chain stops at a part SessionPilot can't act on (a track it can't find, for example) and tells you what it left out. Each part is worked out before the earlier ones have run, so "create a track called Harmony then arm Harmony" stops at the second part; send that one afterwards.
 
 ## Data and AI services
 

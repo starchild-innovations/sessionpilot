@@ -1016,8 +1016,14 @@ function extractArgs(message, intent) {
       // Extract template name: 'save template as "My Template"' or 'save template My Session'
       const quotedMatch = message.match(/(?:as|called|named)\s*["'](.+?)["']/i);
       if (quotedMatch) return { name: quotedMatch[1] };
-      const unquotedMatch = message.match(/(?:as|called|named)\s+(.+)/i);
-      if (unquotedMatch) return { name: unquotedMatch[1].trim() };
+      // "save this session as a template called Demo": the name is "Demo".
+      const unquotedMatch = message.match(/\b(?:template|session|it)\s+(?:called|named)\s+(.+)/i)
+        || message.match(/(?:as|called|named)\s+(.+)/i);
+      if (unquotedMatch) {
+        // "... as a template" gives no name at all, so it is asked for.
+        const name = unquotedMatch[1].replace(/^(?:an?|the)\s+(?:new\s+)?(?:session\s+)?template\b\s*/i, '').trim();
+        if (name) return { name };
+      }
       return {};
     }
 
@@ -1279,7 +1285,7 @@ async function handleDirectAction(bridge, matched, message) {
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
       return buildResponse(
-        `I'll arm "${trackName}" for recording. You're good to go.`,
+        `I'll arm "${trackName}" for recording.`,
         [{
           type: 'armTrack',
           args: { trackIndex: selected.data.index },
@@ -1287,7 +1293,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `"${trackName}" is armed for recording.` }
       );
     }
 
@@ -1309,7 +1315,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `"${trackName}" is disarmed, so it won't record.` }
       );
     }
 
@@ -1333,7 +1339,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `Input monitoring is ${enabled ? 'on' : 'off'} for "${trackName}".` }
       );
     }
 
@@ -1345,7 +1351,7 @@ async function handleDirectAction(bridge, matched, message) {
       }
       const trackName = selected.data.name || 'Track ' + (selected.data.index + 1);
       return buildResponse(
-        `Selecting "${trackName}".`,
+        `I'll select "${trackName}".`,
         [{
           type: 'selectTrack',
           args: { trackIndex: selected.data.index },
@@ -1353,7 +1359,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `Selected "${trackName}".` }
       );
     }
 
@@ -1374,7 +1380,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `${enabled ? 'Muted' : 'Unmuted'} "${trackName}".` }
       );
     }
 
@@ -1395,7 +1401,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `${enabled ? 'Soloed' : 'Unsoloed'} "${trackName}".` }
       );
     }
 
@@ -1491,7 +1497,7 @@ async function handleDirectAction(bridge, matched, message) {
 
     case 'transport_play': {
       return buildResponse(
-        "Rolling playback.",
+        "I'll start playback.",
         [{
           type: 'play',
           args: {},
@@ -1499,13 +1505,13 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: 'Playback started.' }
       );
     }
 
     case 'transport_stop': {
       return buildResponse(
-        "Stopping transport.",
+        "I'll stop the transport.",
         [{
           type: 'stop',
           args: {},
@@ -1513,13 +1519,13 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: 'Transport stopped.' }
       );
     }
 
     case 'transport_pause': {
       return buildResponse(
-        "Pausing transport.",
+        "I'll pause the transport.",
         [{
           type: 'pause',
           args: {},
@@ -1527,13 +1533,13 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: 'Transport paused.' }
       );
     }
 
     case 'transport_record': {
       return buildResponse(
-        "Starting recording. Make sure your tracks are armed!",
+        "I'll start recording. Make sure your tracks are armed!",
         [{
           type: 'record',
           args: {},
@@ -1541,13 +1547,13 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: 'Recording started.' }
       );
     }
 
     case 'transport_goto_start': {
       return buildResponse(
-        "Moving cursor to the top of the project.",
+        "I'll move the cursor to the top of the project.",
         [{
           type: 'goToStart',
           args: {},
@@ -1555,13 +1561,13 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: 'Cursor at the top.' }
       );
     }
 
     case 'transport_goto_end': {
       return buildResponse(
-        "Moving cursor to the end of the project.",
+        "I'll move the cursor to the end of the project.",
         [{
           type: 'goToEnd',
           args: {},
@@ -1569,7 +1575,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: 'Cursor at the end.' }
       );
     }
 
@@ -1579,7 +1585,7 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("Which bar do you want to jump to?", [], 'advice', baseContext);
       }
       return buildResponse(
-        `Moving cursor to bar ${bar}.`,
+        `I'll move the cursor to bar ${bar}.`,
         [{
           type: 'goToPosition',
           args: { bar },
@@ -1587,7 +1593,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `Cursor moved to bar ${bar}.` }
       );
     }
 
@@ -1596,7 +1602,7 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("Which marker or section? Say something like \"go to chorus\" or \"go to verse 2\".", [], 'advice', baseContext);
       }
       return buildResponse(
-        `Navigating to "${args.name}".`,
+        `I'll go to "${args.name}".`,
         [{
           type: 'goToMarker',
           args: { name: args.name },
@@ -1604,7 +1610,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        baseContext
+        { ...baseContext, doneMessage: `Went to "${args.name}".` }
       );
     }
 
@@ -1644,7 +1650,7 @@ async function handleDirectAction(bridge, matched, message) {
       const boostDb = currentVol > 0 ? Math.round(20 * Math.log10(targetVolume / currentVol) * 10) / 10 : null;
       const reply = bigBoost
         ? `Raise "${trackName}" from ${Math.round(currentVol * 100)}% to ${pctDisplay}%${boostDb !== null ? ` (+${boostDb} dB)` : ''}? Click Confirm to apply.`
-        : `Setting "${trackName}" volume to ${pctDisplay}%.`;
+        : `I'll set "${trackName}" volume to ${pctDisplay}%.`;
       return buildResponse(
         reply,
         [{
@@ -1675,7 +1681,7 @@ async function handleDirectAction(bridge, matched, message) {
       }
       const panLabel = panVal === 0 ? 'center' : panVal < 0 ? `${Math.round(Math.abs(panVal) * 100)}% left` : `${Math.round(panVal * 100)}% right`;
       return buildResponse(
-        `Panning "${trackName}" ${panLabel}.`,
+        `I'll pan "${trackName}" ${panLabel}.`,
         [{
           type: 'setTrackPan',
           args: { trackIndex: selected.data.index, pan: panVal },
@@ -2084,7 +2090,7 @@ async function handleDirectAction(bridge, matched, message) {
         );
       }
       return buildResponse(
-        `Setting ${hit.fx.name}'s "${hit.param.name}" to ${args.value} on "${trackName}". That's on the plugin's own scale (${min} to ${max}); it was at ${current}.`,
+        `I'll set ${hit.fx.name}'s "${hit.param.name}" to ${args.value} on "${trackName}". That's on the plugin's own scale (${min} to ${max}); it was at ${current}.`,
         [{
           type: 'setFxParameter',
           args: {
@@ -2248,6 +2254,15 @@ module.exports = {
           'Which bars should I loop? Say the range, like "punch loop bars 8 to 16".',
           [], 'advice', { route: 'rule_based', intent: matched.intent }
         );
+      }
+      // "comp the takes on the drums": the track named, not the selected one.
+      const compOn = matched.intent === 'comp_takes' && message.match(/\b(?:on|for|from|of)\s+(.+)$/i);
+      if (compOn) {
+        const named = await targetTrack(bridge, `select ${compOn[1]}`);
+        if (named.ambiguous || named.unknown || named.noNumber || named.multi || named.conflict || named.sendAsk) {
+          return buildResponse(whichTrackReply(named), [], 'advice', { route: 'rule_based', intent: matched.intent });
+        }
+        if (named.ok && named.data) args.trackId = named.data.id;
       }
       const preview = await workflowService.previewWorkflow(bridge, matched.workflow, args);
       if (!preview.ok) {

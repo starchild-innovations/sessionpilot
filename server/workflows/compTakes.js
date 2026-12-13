@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
+const trackWords = require('./trackWords');
 
 module.exports = {
   name: 'compTakes',
@@ -10,7 +11,7 @@ module.exports = {
       const selResult = await bridge.getSelectedTrack();
       trackId = selResult.data?.id || null;
     }
-    const trackLabel = trackId ? `track ${trackId}` : 'the selected track';
+    const trackLabel = await trackWords(bridge, trackId);
 
     let takes = [];
     try {
@@ -70,7 +71,7 @@ module.exports = {
 
     return {
       workflow: 'compTakes',
-      summary: `Review and manage vocal takes for comping. ${takes.length} take(s) found.`,
+      summary: `Review and manage vocal takes for comping. ${takes.length} take(s) found on ${trackLabel}.`,
       requiresConfirmation: false,
       proposedActions,
       checklist: [
@@ -133,7 +134,7 @@ module.exports = {
 
     return {
       workflow: 'compTakes',
-      summary: `Review and manage vocal takes for comping. ${takes.length} take(s) found.`,
+      summary: `Review and manage vocal takes for comping. ${takes.length} take(s) found on ${await trackWords(bridge, trackId)}.`,
       requiresConfirmation: false,
       proposedActions: [],
       checklist: [

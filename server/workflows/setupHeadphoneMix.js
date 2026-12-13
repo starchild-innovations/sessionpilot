@@ -1,11 +1,12 @@
 const { v4: uuidv4 } = require('uuid');
+const trackWords = require('./trackWords');
 
 module.exports = {
   name: 'setupHeadphoneMix',
   description: 'Create a cue/headphone mix send with reverb so the artist hears a polished signal while recording dry.',
 
   async preview(bridge, args = {}) {
-    const trackLabel = args.trackId ? `track ${args.trackId}` : 'the selected vocal track';
+    const trackLabel = await trackWords(bridge, args.trackId, 'the selected vocal track');
     const reverbPlugin = args.reverb || 'ReaVerbate';
     const sendVolume = Number.isFinite(args.volume) ? args.volume : 0.5;
     const sendVolumeDb = sendVolume === 1 ? '0dB' : sendVolume >= 0.5 ? '-6dB' : `-${Math.round(-20 * Math.log10(sendVolume))}dB`;

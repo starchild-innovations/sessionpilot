@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
+const trackWords = require('./trackWords');
 
 module.exports = {
   name: 'preparePunchIn',
@@ -10,7 +11,7 @@ module.exports = {
     // never render as "bar undefined".
     const startBar = Number.isFinite(args.startBar) ? args.startBar : 1;
     const endBar = Number.isFinite(args.endBar) ? args.endBar : startBar + 4;
-    const trackLabel = trackId ? `track ${trackId}` : 'the selected track';
+    const trackLabel = await trackWords(bridge, trackId);
 
     const proposedActions = [
       {

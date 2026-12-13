@@ -83,7 +83,29 @@ window.SessionPilot.PendingActions = (() => {
     return result;
   }
 
+  // Proposals being carried out right now, so that "yes" typed just after the click
+  // (or a second click) does not run the same thing twice.
+  const running = new WeakSet();
+
+  function isRunning(pending) {
+    return Boolean(pending && typeof pending === 'object' && running.has(pending));
+  }
+
   async function execute(pending, options = {}) {
+    if (isRunning(pending)) {
+      return { ok: false, alreadyRunning: true, error: 'That is already running.' };
+    }
+    if (pending && typeof pending === 'object') running.add(pending);
+    try {
+      return await run(pending, options);
+    } finally {
+      if (pending && typeof pending === 'object') running.delete(pending);
+    }
+  }
+
+  // options.keepWaiting: leave a proposal that is still waiting for an answer where it
+  // is. (A typed "stop" must not throw away the plan on screen.)
+  async function run(pending, options) {
     if (isStepPlan(pending)) {
       return executeStepPlan(pending, options);
     }
@@ -102,10 +124,12 @@ window.SessionPilot.PendingActions = (() => {
       'Pending action';
 
     const result = await API().executeAction(payload);
-    State().set('pendingActions', []);
+    if (!options.keepWaiting) {
+      State().set('pendingActions', []);
 
-    if (window.SessionPilot.ConfirmModal && typeof window.SessionPilot.ConfirmModal.hide === 'function') {
-      window.SessionPilot.ConfirmModal.hide();
+      if (window.SessionPilot.ConfirmModal && typeof window.SessionPilot.ConfirmModal.hide === 'function') {
+        window.SessionPilot.ConfirmModal.hide();
+      }
     }
 
     if (result.ok !== false) {
@@ -115,6 +139,7 @@ window.SessionPilot.PendingActions = (() => {
         options.successMessage ||
         (result.data && result.data.summary) ||
         result.summary ||
+        (!payload.workflow && pending.context && pending.context.doneMessage) ||
         (confirmed && `${confirmed.replace(/[.!?]+$/, '')}.`) ||
         'Actions executed successfully.';
       State().addChatMessage('assistant', `Done! ${summary}`);
@@ -147,10 +172,36 @@ window.SessionPilot.PendingActions = (() => {
     State().addChatMessage('assistant', message);
   }
 
+  async function transportRolling() {
+    let state = null;
+    try {
+      const result = await API().getTransport();
+      state = result && result.data && result.data.state;
+    } catch (_e) { /* use what the page was last told */ }
+    if (!state) state = (State().get('session') || {}).transportState;
+    return state === 'recording' || state === 'playing';
+  }
+
+  /**
+   * What a message says about the proposal on screen: 'confirm', 'cancel' or 'none'
+   * (it is a message like any other). "Stop" dismisses a proposal, except while the
+   * transport is rolling: then it means the transport.
+   */
+  async function interpretReply(text, options = {}) {
+    const router = window.SessionPilot.VoiceRouter;
+    const reply = router.interpretPendingReply(text, options);
+    if (reply === 'cancel' && router.normalizeText(text) === 'stop' && await transportRolling()) {
+      return 'none';
+    }
+    return reply;
+  }
+
   return {
     extractActionArgs,
     buildExecutePayload,
     isStepPlan,
+    isRunning,
+    interpretReply,
     execute,
     cancel
   };

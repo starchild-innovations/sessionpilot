@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
+const trackWords = require('./trackWords');
 
 module.exports = {
   name: 'quickPunchLoop',
@@ -6,7 +7,7 @@ module.exports = {
 
   async preview(bridge, args = {}) {
     const { startBar, endBar, trackId, preRollBeats = 4 } = args;
-    const trackLabel = trackId ? `track ${trackId}` : 'the selected track';
+    const trackLabel = await trackWords(bridge, trackId);
 
     const proposedActions = [
       {

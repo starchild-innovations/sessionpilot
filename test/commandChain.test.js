@@ -78,6 +78,7 @@ async function request(method, route, body) {
 window.SessionPilot.API = {
   sendChat: (message, metadata = {}) => { chatSent.push(message); return request('POST', '/api/chat', { message, ...metadata }); },
   executeAction: (payload) => { executed.push(payload); return request('POST', '/api/actions/execute', payload); },
+  getTransport: () => request('GET', '/api/transport'),
   previewAction: (workflow, args) => request('POST', '/api/actions/preview', { workflow, args })
 };
 window.SessionPilot.WS = { refresh: () => {} };
@@ -236,11 +237,159 @@ test('a workflow in a typed chain runs as that workflow, and the plan needs conf
   assert.strictEqual(executed[1].actionType, 'play');
 });
 
-test('one typed command still shows its own proposed action', async () => {
-  await type('Hit play');
-  assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.type), ['play']);
-  assert.strictEqual(SP.PendingActions.isStepPlan(store.pendingActions), false);
-  assert.deepStrictEqual(executed, []);
+test('a typed transport, arm, mute, solo or undo command runs at once and says what happened', async () => {
+  await type('arm the lead vocal');
+  assert.strictEqual(replies().at(-1), 'Done! "Lead Vocal" is armed for recording.');
+  await type('record');
+  assert.strictEqual((await transport()).state, 'recording');
+  assert.strictEqual(replies().at(-1), 'Done! Recording started.');
+  await type('stop');
+  assert.strictEqual((await transport()).state, 'stopped');
+  assert.strictEqual(replies().at(-1), 'Done! Transport stopped.');
+  await type('mute the bass');
+  assert.strictEqual((await bridge.listTracks()).data.find((t) => t.name === 'Bass Synth').isMuted, true);
+  await type('undo');
+  assert.strictEqual((await bridge.listTracks()).data.find((t) => t.name === 'Bass Synth').isMuted, false);
+  assert.match(replies().at(-1), /Undid: mute or unmute/);
+  assert.strictEqual(replies().length, 5, 'one reply each, after it ran');
+  assert.deepStrictEqual(store.pendingActions, []);
+});
+
+test('a typed command that fails says why, and never that it was done', async () => {
+  for (const t of (await bridge.listTracks()).data) await bridge.disarmTrack({ trackId: t.id });
+  await type('hit record');
+  assert.strictEqual((await transport()).state, 'stopped');
+  assert.match(replies().join('\n'), /^Something went wrong: No tracks are armed/);
+});
+
+test('other typed commands wait, and the reply says nothing has run', async () => {
+  for (const message of ['turn the bass down', 'create a track called Harmony', 'pan the bass left', 'stop muting the drums', 'mute the bass when the chorus starts',
+    'mute the bass and play', 'save template as Demo', 'comp the takes', 'loop bars 8 to 16']) {
+    store.chatMessages = [];
+    store.pendingActions = [];
+    await type(message);
+    assert.deepStrictEqual(executed, [], message);
+    assert.ok(store.pendingActions.actions.length > 0, message);
+    assert.match(replies().at(-1), /Nothing has run yet\./, message);
+  }
+});
+
+test('typed "yes" runs what is waiting, "cancel" drops it', async () => {
+  for (const yes of ['yes', 'Yes please!', 'ok', 'ok, do it', 'run it', 'y']) {
+    executed.length = 0;
+    chatSent.length = 0;
+    await type('create a track called Harmony');
+    await type(yes);
+    assert.deepStrictEqual(executed.map((p) => p.actionType), ['createTrack'], yes);
+    assert.deepStrictEqual(chatSent, ['create a track called Harmony'], `"${yes}" is an answer, not a message`);
+    assert.match(replies().at(-1), /^Done! /);
+    assert.deepStrictEqual(store.pendingActions, []);
+  }
+  for (const no of ['cancel', 'no thanks', 'Never mind.', 'stop']) {
+    executed.length = 0;
+    await type('create a track called Harmony');
+    await type(no);
+    assert.deepStrictEqual(executed, [], no);
+    assert.strictEqual(replies().at(-1), 'Okay, cancelled.', no);
+    assert.deepStrictEqual(store.pendingActions, []);
+  }
+});
+
+test('a thank-you or another message is not taken for a "yes"', () => {
+  const reply = (m) => SP.VoiceRouter.interpretPendingReply(m, { typed: true });
+  for (const m of ['thanks', 'ok thanks', 'please', 'ok what does that do', 'yes but quieter', 'no idea what that is', 'run a preflight check', 'cancel the solo']) assert.strictEqual(reply(m), 'none', m);
+  for (const m of ['yes thanks', 'sure', 'yes, go ahead please']) assert.strictEqual(reply(m), 'confirm', m);
+  // Spoken answers stay stricter: an "okay" in the room is not an answer.
+  assert.strictEqual(SP.VoiceRouter.interpretPendingReply('okay'), 'none');
+});
+
+test('"yes" runs a typed chain in order, and only once', async () => {
+  await type('Go to bar 8 then hit play');
+  assert.match(replies().at(-1), /Nothing has run yet\./);
+  const pending = store.pendingActions;
+  const [first, second] = await Promise.all([SP.PendingActions.execute(pending), SP.PendingActions.execute(pending)]);
+  assert.strictEqual(first.ok, true);
+  assert.strictEqual(second.alreadyRunning, true);
+  assert.deepStrictEqual(executed.map((p) => p.actionType), ['goToPosition', 'play']);
+});
+
+test('"stop" stops a recording, typed or spoken, even with something waiting for an answer', async () => {
+  await type('arm the lead vocal');
+  for (const send of [type, say]) {
+    await type('record');
+    await type('rough mix');
+    const waiting = store.pendingActions;
+    assert.ok(waiting.actions.length > 1);
+    await send('stop');
+    assert.strictEqual((await transport()).state, 'stopped');
+    assert.strictEqual(replies().at(-1), 'Done! Transport stopped.');
+    if (send === type) assert.strictEqual(store.pendingActions, waiting, 'the plan is still there');
+    store.pendingActions = [];
+  }
+});
+
+test('in AI Engineer mode the same commands run at once, with no Claude call', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  try {
+    await type('hit play');
+    assert.strictEqual((await transport()).state, 'playing');
+    await type('stop');
+    assert.strictEqual((await transport()).state, 'stopped');
+    assert.deepStrictEqual(replies(), ['Done! Playback started.', 'Done! Transport stopped.']);
+  } finally {
+    await userProfile.updateField('assistantMode', 'default');
+  }
+});
+
+test('only the whole message counts as an instant command', () => {
+  const { isInstantCommand } = require('../server/services/instantCommands');
+  const ai = require('../server/services/aiOrchestrator');
+  const instant = (m) => { const c = ai.classifyIntent(m); return Boolean(c && isInstantCommand(m, c.intent)); };
+  for (const m of ['stop', 'STOP!!', 'stop stop', 'please stop', 'can you stop the recording', 'ok stop now', 'stop it', 'hit stop', 'play', 'play it back', 'pause',
+    'record', "let's record", 'go to bar 12', 'go to the chorus', 'go to verse 2', 'from the top', 'undo that', 'redo', 'arm it', 'arm track 3', 'disarm the vocal',
+    'unmute the drums', 'un-mute the bass', 'solo bass', 'monitor on', 'turn off monitoring on the adlibs']) assert.ok(instant(m), m);
+  for (const m of ['stop muting the drums', 'play the chorus louder', 'undo the mute on the bass', 'mute the drums in the chorus', 'mute the bass and solo the drums',
+    'mute the vocal at bar 8', "don't stop", 'should I stop?', 'play from the top', 'I want to solo over the bridge', 'turn the bass down', 'create a track called Stop']) assert.ok(!instant(m), m);
+});
+
+test('comping names the track, and "on the ..." picks it', async () => {
+  const lead = (await bridge.listTracks()).data.find((t) => t.name === 'Lead Vocal');
+  await bridge.selectTrack({ trackId: (await bridge.listTracks()).data.find((t) => t.name === 'Bass Synth').id });
+  await type('comp the takes on lead vocal');
+  const pending = store.pendingActions;
+  assert.strictEqual(pending.context.args.trackId, lead.id);
+  assert.match(pending.actions[0].label, /on "Lead Vocal"$/);
+  const shownText = [replies().at(-1), ...pending.actions.map((a) => `${a.label} ${a.description}`)].join('\n');
+  assert.ok(!shownText.includes(lead.id), shownText);
+  store.pendingActions = [];
+  await type('comp the takes on the kazoo');
+  assert.deepStrictEqual(store.pendingActions, []);
+  assert.match(replies().at(-1), /don't see a track called "kazoo"/);
+  await syncTracks();
+  await say('comp the takes on lead vocal');
+  assert.match(replies().at(-1), /found on "Lead Vocal"/);
+});
+
+test('workflow previews name a track by its name, never by its id', async () => {
+  const lead = (await bridge.listTracks()).data.find((t) => t.name === 'Lead Vocal');
+  const { workflows } = require('../server/workflows');
+  for (const name of ['compTakes', 'preparePunchIn', 'quickPunchLoop', 'setupHeadphoneMix', 'sessionNotes']) {
+    const preview = await workflows[name].preview(bridge, { trackId: lead.id, startBar: 1, endBar: 4, note: 'x' });
+    const words = [preview.summary, ...preview.proposedActions.flatMap((a) => [a.label, a.description]), ...(preview.checklist || [])].join('\n');
+    assert.ok(!words.includes(lead.id), `${name}: ${words}`);
+    assert.match(words, /"Lead Vocal"/, name);
+  }
+});
+
+test('a template is saved under the name that was given', () => {
+  const name = (m) => require('../server/services/aiOrchestrator').extractArgs(m, 'save_session_template').name;
+  assert.strictEqual(name('save this session as a template called Demo'), 'Demo');
+  assert.strictEqual(name('save this session as a template named Vocal Day'), 'Vocal Day');
+  assert.strictEqual(name('save template as Demo'), 'Demo');
+  assert.strictEqual(name('save template as My Template'), 'My Template');
+  assert.strictEqual(name('save template as "A Song called Home"'), 'A Song called Home');
+  assert.strictEqual(name('save template as Song called Home'), 'Song called Home');
+  assert.strictEqual(name('save this session as a template'), undefined);
 });
 
 test('spoken "arm track then hit record" arms the selected track, then records', async () => {

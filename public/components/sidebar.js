@@ -78,10 +78,10 @@ window.SessionPilot.Sidebar = (() => {
                 <div class="track-meter-bar right" style="width: 0%"></div>
               </div>
               <div class="track-status-dots">
-                <span class="track-dot armed ${track.armed ? 'visible' : ''}" title="Armed"></span>
-                <span class="track-dot monitoring ${track.monitoring ? 'visible' : ''}" title="Monitoring"></span>
-                <span class="track-dot muted ${track.muted ? 'visible' : ''}" title="Muted"></span>
-                <span class="track-dot solo ${track.solo ? 'visible' : ''}" title="Solo"></span>
+                <span class="track-dot armed ${track.isArmed ? 'visible' : ''}" title="Armed"></span>
+                <span class="track-dot monitoring ${track.monitoringOn ? 'visible' : ''}" title="Monitoring"></span>
+                <span class="track-dot muted ${track.isMuted ? 'visible' : ''}" title="Muted"></span>
+                <span class="track-dot solo ${track.isSolo ? 'visible' : ''}" title="Solo"></span>
               </div>
             </div>
           `;
@@ -97,9 +97,27 @@ window.SessionPilot.Sidebar = (() => {
         if (track) {
           State().set('selectedTrack', track);
           renderTrackList(tracks); // re-render to update highlight
+          selectInReaper(track);
         }
       });
     });
+  }
+
+  // The selected track is REAPER's. Without this the page went back to REAPER's
+  // selection at the next update, and "Arm Selected" armed that one.
+  async function selectInReaper(track) {
+    try {
+      const result = await window.SessionPilot.API.executeAction({
+        actionType: 'selectTrack',
+        args: { trackId: track.id, expect: { trackName: track.name || '' } },
+        confirmed: true
+      });
+      if (result.ok === false) throw new Error(result.error || 'REAPER did not confirm it.');
+    } catch (e) {
+      console.error('Selecting the track failed:', e);
+      State().addChatMessage('assistant', `I could not select "${track.name || 'that track'}": ${e.message}`);
+    }
+    window.SessionPilot.WS.refresh();
   }
 
   function renderHealthWarnings(warnings) {
