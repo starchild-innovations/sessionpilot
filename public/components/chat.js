@@ -8,6 +8,14 @@ window.SessionPilot.Chat = (() => {
   let isTyping = false;
   let pendingRequestCount = 0;
   let sendQueue = Promise.resolve();
+  let queued = 0; // typed and spoken messages not answered yet
+  const MAX_MESSAGE_LENGTH = 4000; // the server's limit
+  // "Stop" and nothing else, however it is put: the same words that run at once on the
+  // server (WHOLE.transport_stop in server/services/instantCommands.js).
+  const STOP_RE = /^(?:(?:ok|okay|please|now|just)\s+)*(?:(?:hit |press )?stop(?: stop)*)(?: (?:it|that|this|play|playing|playback|record|recording|rolling|everything|(?:the |this |that )?(?:playback|recording|transport|tape|take|track|song|music|session)))?(?:\s+(?:please|now))*$/;
+  function isStop(message) {
+    return STOP_RE.test(window.SessionPilot.VoiceRouter.normalizeText(message));
+  }
 
   function renderMessages(messages) {
     const container = document.getElementById('chat-messages');
@@ -96,8 +104,6 @@ window.SessionPilot.Chat = (() => {
     const reply = await PendingActions().interpretReply(message, { typed: true });
     if (reply === 'none') return false;
 
-    State().addChatMessage('user', message, { source: 'text' });
-
     if (PendingActions().isRunning(pending)) {
       State().addChatMessage('assistant', reply === 'cancel'
         ? 'That is already running, so it can\'t be cancelled here.'
@@ -136,7 +142,8 @@ window.SessionPilot.Chat = (() => {
 
     try {
       const response = await API().sendChat(trimmed, {
-        source: options.source || 'text'
+        source: options.source || 'text',
+        ...(options.chain && options.chain.length ? { chain: options.chain } : {})
       });
 
       if (response.ok !== false) {
@@ -195,6 +202,7 @@ window.SessionPilot.Chat = (() => {
               State().set('pendingActions', []);
               // Lets a spoken chain know whether this part ran before it goes on.
               response.clientExecuted = Boolean(planResult && planResult.ok !== false);
+              response.stepsRun = planSteps(pending);
               if (planResult && planResult.ok === false) {
                 const failedStep = typeof planResult.failedAt === 'number' ? planResult.failedAt + 1 : '?';
                 State().addChatMessage(
@@ -205,6 +213,7 @@ window.SessionPilot.Chat = (() => {
             } else {
               const result = await PendingActions().execute(pending, { label, successMessage: context.doneMessage });
               response.clientExecuted = Boolean(result && result.ok !== false);
+              response.stepsRun = planSteps(pending);
             }
           } else {
             State().set('pendingActions', pending);
@@ -225,11 +234,17 @@ window.SessionPilot.Chat = (() => {
     }
   }
 
-  function queueMessage(message, options = {}) {
+  function enqueue(work) {
+    queued += 1;
     sendQueue = sendQueue
       .catch(() => null)
-      .then(() => sendMessage(message, options));
+      .then(work)
+      .finally(() => { queued -= 1; });
     return sendQueue;
+  }
+
+  function queueMessage(message, options = {}) {
+    return enqueue(() => sendMessage(message, options));
   }
 
   function splitChainedCommands(message) {
@@ -303,9 +318,7 @@ window.SessionPilot.Chat = (() => {
    * question) ends the chain there: later parts are not sent, because they were
    * meant to follow it.
    */
-  async function sendChain(parts, fullMessage) {
-    State().addChatMessage('user', fullMessage, { source: 'text' });
-
+  async function sendChain(parts) {
     const collected = [];
     for (let i = 0; i < parts.length; i += 1) {
       let partPending = null;
@@ -313,6 +326,8 @@ window.SessionPilot.Chat = (() => {
         await sendMessage(parts[i], {
           source: 'text',
           echoUser: false,
+          // "… then mute it": the server reads each part after the steps before it.
+          chain: collected.flatMap(planSteps),
           collectPending: (pending) => { partPending = pending; }
         });
       } catch (e) {
@@ -355,19 +370,32 @@ window.SessionPilot.Chat = (() => {
     const message = input.value.trim();
     if (!message) return;
 
+    if (message.length > MAX_MESSAGE_LENGTH) {
+      State().addChatMessage('assistant', `That message is too long to send. The limit is ${MAX_MESSAGE_LENGTH} characters.`);
+      return;
+    }
+
     input.value = '';
     input.focus();
+    State().addChatMessage('user', message, { source: 'text' });
 
     // Queue behind anything already being sent: the proposal a "yes" answers may
     // still be on its way.
-    sendQueue = sendQueue
-      .catch(() => null)
-      .then(async () => {
-        if (await answerPending(message)) return null;
-        const parts = splitChainedCommands(message);
-        return parts.length > 1 ? sendChain(parts, message) : sendMessage(message, { source: 'text' });
-      });
-    sendQueue.catch(() => null);
+    const answer = () => enqueue(async () => {
+      if (await answerPending(message)) return null;
+      const parts = splitChainedCommands(message);
+      return parts.length > 1 ? sendChain(parts) : sendMessage(message, { source: 'text', echoUser: false });
+    });
+
+    // "Stop" never waits behind a reply Claude is still working on.
+    const sent = queued > 0 && isStop(message)
+      ? PendingActions().transportRolling().then((rolling) => (rolling ? PendingActions().stopTransport() : answer()))
+      : answer();
+    // sendMessage has already said so; a "stop" sent on its own has not.
+    sent.catch((error) => {
+      console.error('Sending failed:', error);
+      if (isStop(message)) State().addChatMessage('assistant', 'I could not stop the transport. Is the server running?');
+    });
   }
 
   function init() {
@@ -402,5 +430,5 @@ window.SessionPilot.Chat = (() => {
     }
   }
 
-  return { init, sendMessage: queueMessage, splitChainedCommands, sendChain };
+  return { init, sendMessage: queueMessage, splitChainedCommands, planSteps, isStop };
 })();

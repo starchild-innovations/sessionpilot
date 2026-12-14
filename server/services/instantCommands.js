@@ -33,8 +33,9 @@ const WHOLE = {
 // "mute the drums", "record arm track 3", "turn monitoring off on the vocal".
 const TRACK_INTENTS = new Set(['arm_track', 'disarm_track', 'mute_track', 'solo_track', 'toggle_monitoring']);
 const TRACK_VERB = /^(?:(?:record |rec )?(?:arm|disarm|un ?arm)|(?:un ?)?mute|(?:un ?)?solo|record ?(?:enable|disable)|monitor|monitoring|(?:turn|switch) (?:on |off )?(?:the )?(?:input )?monitor(?:ing)?|(?:enable|disable) (?:the )?(?:input )?monitor(?:ing)?)\b/;
-// A second command, a condition or a time: the verb at the front is not all of it.
-const MORE_THAN_ONE_THING = /\b(?:and|then|but|or|except|when|while|until|till|if|unless|after|before|during|once|every|in|at|from|only)\b/;
+// A second command, a correction, a condition or a time: the verb at the front is not all of it.
+const MORE_THAN_ONE_THING = /\b(?:and|then|but|or|plus|with|except|when|while|until|till|if|unless|after|before|during|once|every|in|at|from|only|not|no|instead|rather|wait|sorry|actually|never|never ?mind|also|on the (?:intro|verse|pre ?chorus|chorus|hook|bridge|outro|break|interlude))\b/;
+const POLITE_ONLY = /^(?:ok|okay|hey|alright|all right|right|so|now|please|just|thanks|thank you|cool|great|good|yeah)(?: (?:ok|okay|now|please|then|thanks|thank you))*$/;
 
 function plainWords(message) {
   return String(message || '')
@@ -49,7 +50,12 @@ function plainWords(message) {
 /** True when the message is one of the instant commands and nothing more. */
 function isInstantCommand(message, intent) {
   if (!FAST_PATH_INTENTS.has(intent)) return false;
-  const words = plainWords(message);
+  // "Mute the bass, please" is one command; "mute the adlibs / arm the lead" is two.
+  const parts = String(message || '').split(/[.,;:!?/&+|\n\u2013\u2014]+/).map(plainWords)
+    .filter((part) => part && !POLITE_ONLY.test(part));
+  if (intent === 'transport_stop' && parts.length > 1) return parts.every((part) => WHOLE.transport_stop.test(part));
+  if (parts.length !== 1) return false;
+  const [words] = parts;
   if (TRACK_INTENTS.has(intent)) return TRACK_VERB.test(words) && !MORE_THAN_ONE_THING.test(words);
   return Boolean(WHOLE[intent]) && WHOLE[intent].test(words);
 }

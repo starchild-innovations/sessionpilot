@@ -487,10 +487,12 @@ class JsonQueueReaperBridge extends ReaperBridge {
   // Loop / Time Selection
   // ---------------------------------------------------------------------------
 
+  // start and end are seconds. A bar number must not be sent as one of them: the
+  // script works the time out from startBar and endBar.
   async setLoopPoints(params = {}) {
     return this._sendCommand('setLoopPoints', {
-      start: params.start !== undefined ? params.start : params.startBar,
-      end: params.end !== undefined ? params.end : params.endBar,
+      start: params.start,
+      end: params.end,
       enabled: params.enabled !== undefined ? params.enabled : true,
       startBar: params.startBar,
       endBar: params.endBar
@@ -499,8 +501,8 @@ class JsonQueueReaperBridge extends ReaperBridge {
 
   async setTimeSelection(params = {}) {
     return this._sendCommand('setTimeSelection', {
-      start: params.start !== undefined ? params.start : params.startBar,
-      end: params.end !== undefined ? params.end : params.endBar,
+      start: params.start,
+      end: params.end,
       startBar: params.startBar,
       endBar: params.endBar
     });
@@ -659,11 +661,21 @@ class JsonQueueReaperBridge extends ReaperBridge {
   // ---------------------------------------------------------------------------
 
   async renderProject(args = {}) {
-    return this._sendCommand('renderProject', args);
+    return this._render('renderProject', args);
   }
 
   async renderStems(args = {}) {
-    return this._sendCommand('renderStems', args);
+    return this._render('renderStems', args);
+  }
+
+  // REAPER can be busy rendering for longer than a command may take. That is not the
+  // same as REAPER having gone away.
+  async _render(command, args) {
+    const result = await this._sendCommand(command, args);
+    if (result.ok === false && /timed out/i.test(String((result.errors || [])[0] || ''))) {
+      result.errors = ['REAPER has not confirmed the render. A long one can still be running: look at REAPER before you try again.'];
+    }
+    return result;
   }
 
   // ---------------------------------------------------------------------------

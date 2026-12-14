@@ -38,6 +38,21 @@ app.use(require('./routes/session')(bridge));
 app.use(require('./routes/chat')(bridge));
 app.use(require('./routes/actions')(bridge));
 
+// WebSocket
+const { broadcast } = require('./websocket')(server, bridge);
+
+// Make broadcast available to routes for action notifications
+app.set('wsBroadcast', broadcast);
+
+// An unknown API path is a JSON 404, not the app's page.
+app.all(['/api', '/api/*'], (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
+
+// Fallback to index.html for SPA-like behavior
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
+});
+
+// After every route, so that an address that can't be decoded ("/api/%E0%A4%A") gets it too.
 // A body that is not valid JSON gets a JSON 400, not an HTML page with a stack trace.
 app.use((err, req, res, next) => {
   if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
@@ -51,20 +66,6 @@ app.use((err, req, res, next) => {
     ok: false,
     error: status === 413 ? 'The request body is too large.' : 'The request could not be read.'
   });
-});
-
-// WebSocket
-const { broadcast } = require('./websocket')(server, bridge);
-
-// Make broadcast available to routes for action notifications
-app.set('wsBroadcast', broadcast);
-
-// An unknown API path is a JSON 404, not the app's page.
-app.all(['/api', '/api/*'], (req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
-
-// Fallback to index.html for SPA-like behavior
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
 const PORT = process.env.PORT || 3000;

@@ -104,6 +104,7 @@ async function findTemplateByName(name) {
  * Save current session state as a template.
  */
 async function saveTemplate(bridge, name, description) {
+  if (name !== undefined && name !== null && typeof name !== 'string') throw new Error('Give the template a name. Nothing was saved.');
   await ensureDir();
   const id = uuidv4();
 
@@ -112,6 +113,12 @@ async function saveTemplate(bridge, name, description) {
     bridge.listTracks(),
     bridge.getMarkersAndRegions()
   ]);
+
+  // A list REAPER did not give is not an empty one: saving it would make a template
+  // without tracks and call it done.
+  const unread = [[tracksResult, 'tracks'], [markersResult, 'markers'], [sessionResult, 'tempo']]
+    .find(([result]) => !result || result.ok === false || !result.data);
+  if (unread) throw new Error(`REAPER did not answer when asked for the session's ${unread[1]}, so no template was saved. Try again.`);
 
   const session = sessionResult.data || {};
   const tracks = tracksResult.data || [];

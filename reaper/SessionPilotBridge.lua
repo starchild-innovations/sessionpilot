@@ -337,10 +337,15 @@ local function findTrackById(trackId)
 end
 
 ---------------------------------------------------------------------------
--- Utility: convert a bar number into seconds using the project BPM
+-- Utility: convert a bar number into seconds, following the project's tempo
+-- and time signature changes
 ---------------------------------------------------------------------------
 local function barToTime(bar)
   if not bar then return nil end
+  if reaper.TimeMap2_beatsToTime then
+    -- beat 0 of the (0-based) measure: the reverse of timeToBar below
+    return reaper.TimeMap2_beatsToTime(0, 0, math.max(0, math.floor(bar) - 1))
+  end
   local bpm, _ = reaper.GetProjectTimeSignature2(0)
   if bpm == 0 then bpm = 120 end
   return (bar - 1) * (4 * 60 / bpm)
@@ -1806,17 +1811,17 @@ local function processCommands()
         result.warnings = result.warnings or {}
         result.errors = result.errors or {}
 
-        writeFile(RESULT_DIR .. cmd.requestId .. ".json", jsonEncode(result))
-
-        -- Immediate state write after mutation commands for responsiveness
+        -- The state goes out before the result: SessionPilot reads it as soon as the
+        -- result arrives, and must not find the tracks as they were before.
         if cmd.command ~= "ping" and cmd.command ~= "getProjectSummary"
            and cmd.command ~= "listTracks" and cmd.command ~= "getSelectedTrack"
            and cmd.command ~= "getMarkersAndRegions" and cmd.command ~= "getTransportState"
            and cmd.command ~= "getTrackFx" and cmd.command ~= "getTrackPeaks"
            and cmd.command ~= "getFxParameters" then
-          writeStateSnapshot()
-          lastStateWrite = reaper.time_precise()
+          pcall(writeStateSnapshot) -- the result must go out even if this fails
         end
+
+        writeFile(RESULT_DIR .. cmd.requestId .. ".json", jsonEncode(result))
       end
       deleteFile(filepath)
     end

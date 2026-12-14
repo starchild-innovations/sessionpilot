@@ -202,14 +202,14 @@ test('spoken preferences go to the server to be saved, not run as commands', asy
 test('spoken "turn off monitoring on the lead vocal" turns it off', async () => {
   const off = await VR.route('turn off monitoring on the lead vocal');
   assert.strictEqual(off.pending.actions[0].type, 'toggleMonitoring');
-  assert.deepStrictEqual(off.pending.actions[0].args, { trackId: 't1', enabled: false });
+  assert.deepStrictEqual(off.pending.actions[0].args, { trackId: 't1', enabled: false, expect: { trackName: 'Lead Vocal', unique: true } });
   assert.match(off.successMessage, /Disabled monitoring on "Lead Vocal"/);
   const offBass = await VR.route('monitoring off on the bass');
-  assert.deepStrictEqual(offBass.pending.actions[0].args, { trackId: 't2', enabled: false });
+  assert.deepStrictEqual(offBass.pending.actions[0].args, { trackId: 't2', enabled: false, expect: { trackName: 'Bass', unique: true } });
   const on = await VR.route('turn on monitoring on the bass');
-  assert.deepStrictEqual(on.pending.actions[0].args, { trackId: 't2', enabled: true });
+  assert.deepStrictEqual(on.pending.actions[0].args, { trackId: 't2', enabled: true, expect: { trackName: 'Bass', unique: true } });
   const plain = await VR.route('turn monitoring on');
-  assert.deepStrictEqual(plain.pending.actions[0].args, { trackId: 't1', enabled: true });
+  assert.deepStrictEqual(plain.pending.actions[0].args, { trackId: 't1', enabled: true, expect: { trackName: 'Lead Vocal', unique: true } });
 });
 
 test('spoken MIDI and instrument tracks go to the server, which makes the right kind', async () => {
@@ -247,4 +247,63 @@ test('spoken "create track Harmony" names the track, as when typed', async () =>
   for (const [said, name] of [['create track Harmony', 'Harmony'], ['create a track for the bass', 'New Track'], ['create a track called For You', 'For You']]) {
     assert.strictEqual((await VR.route(said)).pending.actions[0].args.name, name, said);
   }
+});
+
+test('every way of saying "off" turns it off, spoken as typed', async () => {
+  const { switchWanted } = require('../server/services/switchWords');
+  for (const [said, kind, want] of [
+    ['mute the bass', 'mute', 'on'], ['turn on the mute on the bass', 'mute', 'on'], ['mute the bass too', 'mute', 'on'],
+    ['unmute the bass', 'mute', 'off'], ['un-mute the bass', 'mute', 'off'], ['take the bass off mute', 'mute', 'off'],
+    ['turn off the mute on the bass', 'mute', 'off'], ['take the mute off the bass', 'mute', 'off'], ['stop muting the bass', 'mute', 'off'],
+    ['stop the playback and mute the bass', 'mute', 'on'],
+    ['turn solo off on the bass', 'solo', 'off'], ['solo off', 'solo', 'off'], ['remove the solo from the bass', 'solo', 'off'], ['solo the bass', 'solo', 'on'],
+    ['stop monitoring the vocal', 'monitor', 'off'], ['turn off monitoring on the bass', 'monitor', 'off'], ['monitor the bass', 'monitor', 'on'],
+    ['arm the bass', 'arm', 'on'], ['disarm the bass', 'arm', 'off'], ['turn off record enable on the bass', 'arm', 'off'], ['record enable the bass', 'arm', 'on'],
+    ['unmute the bass no mute it', 'mute', 'both']
+  ]) {
+    assert.strictEqual(switchWanted(said, kind), want, `typed: ${said}`);
+    assert.strictEqual(VR.switchWanted(said, kind), want, `spoken: ${said}`);
+  }
+  for (const [said, type, enabled, id] of [
+    ['take the bass off mute', 'muteTrack', false, 't2'],
+    ['turn off the mute on the bass', 'muteTrack', false, 't2'],
+    ['turn solo off on the bass', 'soloTrack', false, 't2'],
+    ['solo off', 'soloTrack', false, 't1'],
+    ['stop monitoring the drums', 'toggleMonitoring', false, 't3'],
+    ['take the bass off record arm', 'disarmTrack', undefined, 't2'],
+    ['mute the bass', 'muteTrack', true, 't2'],
+    ['solo it', 'soloTrack', true, 't1']
+  ]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    const [action] = r.pending.actions;
+    assert.strictEqual(action.type, type, said);
+    assert.strictEqual(action.args.enabled, enabled, said);
+    assert.strictEqual(action.args.trackId, id, said);
+  }
+});
+
+test('two tracks, a part of the song or a plugin never turn into one track', async () => {
+  for (const said of ['mute the bass not the drums', 'solo the bass no wait the drums', 'make the bass quieter than the lead vocal']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /one track at a time/, said);
+  }
+  for (const said of ['make the chorus louder', 'turn the mix down', 'pan the rest left', 'mute the chorus']) {
+    // answered here, or sent on to the server, which says it is not a track
+    const r = await VR.route(said);
+    assert.ok(['handled', 'fallback'].includes(r.kind), `${said}: ${r.kind}`);
+  }
+  // the server explains these two
+  assert.strictEqual((await VR.route('mute the delay on the vocal')).kind, 'fallback');
+  assert.strictEqual((await VR.route('unmute the bass mute the drums')).kind, 'fallback');
+  assert.strictEqual((await VR.route('turn down the volume in the chorus')).pending.actions[0].args.trackId, 't1');
+});
+
+test('in a chain, "it" is left to the server, which knows the step before', async () => {
+  const chain = [{ type: 'selectTrack', args: { trackId: 't2' } }];
+  assert.strictEqual((await VR.route('mute it', { chain })).kind, 'fallback');
+  assert.strictEqual((await VR.route('mute harmony', { chain })).kind, 'fallback');
+  assert.strictEqual((await VR.route('mute the drums', { chain })).pending.actions[0].args.trackId, 't3');
+  assert.strictEqual((await VR.route('mute it')).pending.actions[0].args.trackId, 't1');
 });

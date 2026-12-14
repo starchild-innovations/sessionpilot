@@ -35,7 +35,7 @@ window.SessionPilot.Sidebar = (() => {
         ${stats.map(s => `
           <div class="session-stat">
             <div class="session-stat-label">${s.label}</div>
-            <div class="session-stat-value">${s.value}</div>
+            <div class="session-stat-value">${escapeHtml(String(s.value))}</div>
           </div>
         `).join('')}
       </div>

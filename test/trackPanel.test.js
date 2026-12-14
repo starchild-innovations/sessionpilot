@@ -81,3 +81,16 @@ test('an update that changes nothing on the panel leaves it alone', async () => 
   State.set('selectedTrack', { ...track, isMuted: true });
   assert.match(panel(), />Muted</);
 });
+
+test('a project name is shown as text, never as markup', () => {
+  // eslint-disable-next-line no-eval
+  eval(fs.readFileSync(path.join(__dirname, '../public/components/connectionStatus.js'), 'utf8'));
+  const session = { projectName: '<img src=x onerror=alert(1)>" onclick="x', bpm: 120, trackCount: 1 };
+  State.set('session', session);
+  window.SessionPilot.ConnectionStatus.renderTransport(session);
+  for (const id of ['session-summary', 'transport-display']) {
+    assert.doesNotMatch(element(id).innerHTML, /<img/, id);
+    assert.match(element(id).innerHTML, /&lt;img/, id);
+  }
+  assert.doesNotMatch(element('transport-display').innerHTML, /" onclick="/);
+});

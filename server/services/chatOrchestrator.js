@@ -11,7 +11,8 @@ const intakeService = require('./intakeService');
 const { runAgent, isAgentAvailable } = require('./agentPlanner');
 const userProfile = require('./userProfile');
 const { describePlan, needsNamedTrack, riskOf } = require('./planDescriber');
-const { FAST_PATH_INTENTS, isInstantCommand } = require('./instantCommands');
+const { isInstantCommand } = require('./instantCommands');
+const { chainBridge } = require('./chainBridge');
 
 // Turns the agent's __workflow__ placeholders into something that can run.
 // A workflow's preview steps describe what it will do; they are not commands
@@ -303,8 +304,11 @@ function describePlannerFailure(err) {
 }
 
 module.exports = {
-  async processMessage(bridge, message, options = {}) {
+  async processMessage(sessionBridge, message, options = {}) {
     const sessionId = options.sessionId || 'default';
+    // A later part of "select the bass then mute it" reads the session as the steps
+    // before it will leave it.
+    const bridge = await chainBridge(sessionBridge, options.chain);
     const contextSnapshot = await buildSessionContext(bridge);
     const memorySnapshot = sessionMemory.getSnapshot(sessionId);
     const matchedIntent = aiOrchestrator.classifyIntent(message);
@@ -355,10 +359,11 @@ module.exports = {
     let plannerResponse = null;
 
     // ── AI mode: route non-trivial messages to the agent ──────────────────────
-    // Trivial, unambiguous commands still run the deterministic rule-based path
-    // (instant + free) even when the assistant is in AI mode.
+    // A message that is one plain command and nothing else still takes the rule-based
+    // path (instant + free) in AI mode. "Go through the song and stop any track from
+    // clipping" only contains such a word, so it goes to the agent.
     const profile = await userProfile.load();
-    const isFastPath = Boolean(matchedIntent && FAST_PATH_INTENTS.has(matchedIntent.intent));
+    const isFastPath = Boolean(matchedIntent && isInstantCommand(message, matchedIntent.intent));
     let agentNotice = null;
     // When AI Engineer mode has just waited out Claude, Default mode answers from
     // its built-in rules rather than asking Claude again and waiting as long.

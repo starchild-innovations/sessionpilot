@@ -14,7 +14,7 @@ window.SessionPilot.ConnectionStatus = (() => {
     const simulated = connected && connection.bridgeType === 'mock';
     const statusText = simulated ? 'Simulated session (no REAPER)' : connected ? 'REAPER Connected' : 'REAPER not connected';
     const bridgeType = connected && !simulated && connection.bridgeType
-      ? `<span class="bridge-type">(${connection.bridgeType})</span>`
+      ? `<span class="bridge-type">(${escapeHtml(connection.bridgeType)})</span>`
       : '';
 
     container.innerHTML = `
@@ -35,9 +35,9 @@ window.SessionPilot.ConnectionStatus = (() => {
       return;
     }
 
-    const bpm = session.bpm || '---';
-    const transportState = session.transportState || 'stopped';
-    const projectName = session.projectName || '';
+    const bpm = escapeHtml(session.bpm || '---');
+    const transportState = escapeHtml(session.transportState || 'stopped');
+    const projectName = escapeHtml(session.projectName || '');
 
     const isPlaying = transportState === 'playing';
     const isRecording = transportState === 'recording';
@@ -81,14 +81,29 @@ window.SessionPilot.ConnectionStatus = (() => {
               status: 'success',
               type: 'execution'
             });
+          } else {
+            reportRefusal(btn.title, result);
           }
         } catch (e) {
           console.error('Transport control failed:', e);
+          reportRefusal(btn.title, null);
         } finally {
           btn.disabled = false;
         }
       });
     });
+  }
+
+  // "Record" with no track armed is refused: without this the button seemed dead.
+  function reportRefusal(label, result) {
+    State().addChatMessage('assistant', result && result.error
+      ? `**${label}** did not work: ${result.error}`
+      : `**${label}** did not work. Is the server running?`);
+    State().addActionLogEntry({ label, status: 'failure', type: 'execution' });
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
   function renderStaleBanner(isStale) {
@@ -117,5 +132,5 @@ window.SessionPilot.ConnectionStatus = (() => {
     renderTransport(State().get('session'));
   }
 
-  return { init, renderConnection, renderTransport };
+  return { init, renderConnection, renderTransport, reportRefusal };
 })();

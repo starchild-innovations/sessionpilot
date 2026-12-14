@@ -196,7 +196,20 @@ window.SessionPilot.PendingActions = (() => {
     return reply;
   }
 
+  /**
+   * "Stop" while the transport is rolling, whatever else is being answered: it is sent
+   * at once and leaves a waiting proposal where it is.
+   */
+  function stopTransport(label = 'Stop transport') {
+    return execute({
+      actions: [{ type: 'stop', args: {}, label: 'Stop transport' }],
+      context: { actionType: 'stop', args: {} }
+    }, { label, successMessage: 'Transport stopped.', keepWaiting: true });
+  }
+
   return {
+    transportRolling,
+    stopTransport,
     extractActionArgs,
     buildExecutePayload,
     isStepPlan,

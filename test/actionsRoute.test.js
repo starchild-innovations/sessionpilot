@@ -346,3 +346,78 @@ test('vocal setup creates "Lead Vocal" when only similar names exist', async () 
   assert.strictEqual(created.isArmed, true);
   assert.strictEqual(created.monitoringOn, true);
 });
+
+test('a template is not saved when REAPER did not list the tracks', async () => {
+  const { listTracks } = bridge;
+  const before = (await api('GET', '/api/session-templates')).data.length;
+  bridge.listTracks = async () => ({ ok: false, data: null, errors: ['Command timed out after 5000ms: listTracks'] });
+  try {
+    const result = await api('POST', '/api/actions/execute', { actionType: 'saveSessionTemplate', args: { name: 'Vox' }, confirmed: true });
+    assert.strictEqual(result.ok, false);
+    assert.match(result.error, /no template was saved/);
+  } finally {
+    bridge.listTracks = listTracks;
+  }
+  assert.strictEqual((await api('GET', '/api/session-templates')).data.length, before);
+});
+
+test('wrong-type arguments get a plain message and change nothing', async () => {
+  const names = async () => (await bridge.listTracks()).data.map((t) => t.name);
+  const before = await names();
+  for (const body of [
+    { workflow: 'markSongStructure', args: { sections: 'verse' }, confirmed: true },
+    { workflow: 'markSongStructure', args: { sections: [null] }, confirmed: true },
+    { workflow: 'batchRecording', args: { songs: { a: 1 } }, confirmed: true },
+    { actionType: 'renameTrack', args: { trackIndex: 0 }, confirmed: true },
+    { actionType: 'renameTrack', args: { trackIndex: 0, name: { a: 1 } }, confirmed: true }
+  ]) {
+    const result = await api('POST', '/api/actions/execute', body);
+    assert.strictEqual(result.ok, false, JSON.stringify(body));
+    assert.doesNotMatch(result.error, /not a function|undefined|Cannot read/, JSON.stringify(body));
+  }
+  assert.deepStrictEqual(await names(), before);
+  const preview = await api('POST', '/api/actions/preview', { workflow: 'markSongStructure', args: { sections: 5 } });
+  assert.match(preview.error, /must be a list/);
+});
+
+test('"mark the verse at bar 9" plans bar 9', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  const r = await ai.processMessage(bridge, 'mark the song: verse at bar 9, chorus at bar 25');
+  const labels = r.proposedActions.map((a) => a.label).join(' | ');
+  assert.match(labels, /"verse" at bar 9/);
+  assert.doesNotMatch(labels, /undefined|NaN/);
+});
+
+test('a punch loop sends bars as bars, never as seconds', async () => {
+  const JsonQueue = require('../server/bridge/JsonQueueReaperBridge');
+  const queue = new JsonQueue({ commandDir: path.join(tmp, 'c'), resultDir: path.join(tmp, 'r'), stateFile: path.join(tmp, 's.json') });
+  const sent = [];
+  queue._sendCommand = async (command, args) => { sent.push([command, JSON.parse(JSON.stringify(args))]); return { ok: true, data: {}, errors: [] }; };
+  await queue.setLoopPoints({ startBar: 9, endBar: 17 });
+  await queue.setTimeSelection({ startBar: 9, endBar: 17 });
+  await queue.setTimeSelection({ start: 2, end: 12 });
+  assert.deepStrictEqual(sent, [
+    ['setLoopPoints', { enabled: true, startBar: 9, endBar: 17 }],
+    ['setTimeSelection', { startBar: 9, endBar: 17 }],
+    ['setTimeSelection', { start: 2, end: 12 }]
+  ]);
+  const mock = freshBridge();
+  const loop = await mock.setLoopPoints({ startBar: 9, endBar: 17 });
+  const bar = (4 * 60) / 140; // the simulated session runs at 140 BPM
+  assert.ok(Math.abs(loop.data.loopStart - 8 * bar) < 1e-9 && Math.abs(loop.data.loopEnd - 16 * bar) < 1e-9);
+});
+
+test('export says REAPER\'s own render settings are used, and a slow render is not "gone away"', async () => {
+  const preview = await workflowService.previewWorkflow(bridge, 'exportBounce', { mode: 'stems' });
+  const shown = JSON.stringify(preview.data);
+  assert.match(shown, /settings last used in REAPER/);
+  assert.doesNotMatch(shown, /24-bit|kHz|individual stem/i);
+  const done = await workflowService.executeWorkflow(bridge, 'exportBounce', { mode: 'mix' });
+  assert.doesNotMatch(done.data.summary, /complete|finished/i);
+
+  const JsonQueue = require('../server/bridge/JsonQueueReaperBridge');
+  const queue = new JsonQueue({ commandDir: path.join(tmp, 'c'), resultDir: path.join(tmp, 'r'), stateFile: path.join(tmp, 's.json'), timeoutMs: 120 });
+  const slow = await queue.renderProject({});
+  assert.strictEqual(slow.ok, false);
+  assert.match(slow.errors[0], /can still be running/);
+});

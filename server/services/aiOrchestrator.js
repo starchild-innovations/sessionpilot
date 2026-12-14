@@ -2,6 +2,7 @@
 // Rule-based intent classifier for deterministic session commands.
 
 const workflowService = require('./workflowService');
+const { switchWanted, withoutSwitchWords } = require('./switchWords');
 
 const DEFAULT_FALLBACK_MESSAGE =
   "I'm your recording engineer assistant. I can help set up vocal tracks, prepare punch-ins, diagnose monitoring issues, and organize your session. What do you need?";
@@ -72,7 +73,7 @@ const INTENT_PATTERNS = [
   // "turn on/off monitoring" falls through to this toggle instead of the
   // troubleshooter; "can't hear myself" still routes to the diagnostic.
   {
-    patterns: [/\b(turn|switch)\s*(on|off)\s*(input\s*)?monitor/i, /\bmonitor(?:ing)?\s*(on|off)\b/i, /\benable\s*(input\s*)?monitor/i, /\bdisable\s*(input\s*)?monitor/i, /\bmonitor(?:ing)?\s*(this|the|my)\b/i],
+    patterns: [/\b(turn|switch)\s*(on|off)\s*(input\s*)?monitor/i, /\bmonitor(?:ing)?\s*(on|off)\b/i, /\benable\s*(input\s*)?monitor/i, /\bdisable\s*(input\s*)?monitor/i, /\bmonitor(?:ing)?\s*(this|the|my)\b/i, /\bstop\s+(input\s+)?monitoring\b/i, /\bmonitoring\s+back\s+(on|off)\b/i],
     intent: 'toggle_monitoring', actionType: 'safe_action'
   },
   {
@@ -135,7 +136,9 @@ const INTENT_PATTERNS = [
   // Export / bounce
   {
     patterns: [/\bexport\b/i, /\bbounce\b/i, /\brender\b/i, /mix\s*down/i, /\bstems?\b/i, /final\s*mix/i, /print.*mix/i],
-    intent: 'export_bounce', workflow: 'exportBounce', actionType: 'needs_confirmation'
+    intent: 'export_bounce', workflow: 'exportBounce', actionType: 'needs_confirmation',
+    // "turn the mix down": a level, not a mixdown
+    skipIf: (message) => /^\s*(?:please\s+)?(?:turn|bring|pull)\s+(?:the\s+|my\s+)?(?:whole\s+|rough\s+|final\s+)?mix\s+(?:down|up)\b/i.test(message)
   },
 
   // MIDI composition (must be before transport so "play a scale" doesn't match transport_play)
@@ -169,7 +172,9 @@ const INTENT_PATTERNS = [
   // Transport controls (stop must be before play so "stop playback" doesn't match play)
   {
     patterns: [/\bstop\s*(play|record|it|the|every)?\b/i, /\bhit\s*stop\b/i, /\bstop\s*playback\b/i, /\bpress\s*stop\b/i],
-    intent: 'transport_stop', actionType: 'safe_action'
+    intent: 'transport_stop', actionType: 'safe_action',
+    // "stop muting the drums", "stop soloing the bass": a track, not the transport
+    skipIf: (message) => /\bstop\s+(?:the\s+)?(?:(?:un-?)?mut(?:e|ing)|solo(?:ing)?|arming|record[- ]?(?:arm|enable))\b/i.test(message)
   },
   {
     patterns: [/\bhit\s*play\b/i, /\bstart\s*play/i, /\bplay\s*(it|back|the)?\b/i, /\bplayback\b/i, /\bpress\s*play\b/i],
@@ -265,11 +270,11 @@ const INTENT_PATTERNS = [
   // Simple track actions
   // Arm/disarm — \barm\b avoids matching inside "disarm"/"unarm"
   { patterns: [/^\s*(?:please\s+)?(?:select|focus|highlight)\s+(?:the\s+|my\s+|track\b|tracks\b|[a-z0-9])/i], intent: 'select_track', actionType: 'safe_action' },
-  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|tracks?\b|\d+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i, /^\s*(?:please\s+)?arm\s+[a-z][a-z0-9 ]*[.!]?\s*$/i, /record[- ]?enable/i], intent: 'arm_track', actionType: 'safe_action' },
+  { patterns: [/\barm\b.*\btrack\b/i, /\barm\s+(it|this|that|these|them)\b/i, /^\s*(?:please\s+)?arm\s+(?:the|my|tracks?\b|\d+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i, /^\s*(?:please\s+)?arm\s+[a-z][a-z0-9 ]*[.!]?\s*$/i, /record[- ]?enable/i, /\b(?:off|stop)\s+(?:the\s+)?(?:record[- ]?)?arm(?:ing)?\b/i], intent: 'arm_track', actionType: 'safe_action' },
   { patterns: [/\bdisarm/i, /\bun-?arm/i, /record[- ]?disable/i], intent: 'disarm_track', actionType: 'safe_action' },
   // Mute/solo (enabled vs disabled resolved from the message in the handler)
-  { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i], intent: 'mute_track', actionType: 'safe_action' },
-  { patterns: [/\bsolo\b/i, /\bunsolo\b/i, /\bun-?solo\b/i], intent: 'solo_track', actionType: 'safe_action' },
+  { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i, /\bstop\s+muting\b/i], intent: 'mute_track', actionType: 'safe_action' },
+  { patterns: [/\bsolo\b/i, /\bunsolo\b/i, /\bun-?solo\b/i, /\bstop\s+soloing\b/i], intent: 'solo_track', actionType: 'safe_action' },
   { patterns: [/rename.*track/i, /^\s*(?:please\s+)?rename\s+\S/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
   { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i], intent: 'create_track', actionType: 'safe_action' },
   { patterns: [/duplicate/i, /\bcopy\s+(this|that|the)?\s*track/i], intent: 'duplicate_track', actionType: 'safe_action' },
@@ -446,8 +451,79 @@ function scoreNamedTracks(tracks, text) {
   return scored.sort((x, y) => y.score - x.score);
 }
 
-async function targetTrack(bridge, message) {
+// A second track named in the same message ("mute the bass, not the drums"), once the
+// words that named the first are set aside. Words of the first track's own name, and
+// words that belong to the command ("left"), don't count.
+function otherNamedTrack(tracks, message, first) {
+  const words = ordinalTracks(spokenTrackNumbers(message)).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const same = (word, wanted) => word === wanted || (word.length > 3 && /s$/.test(word) && word.slice(0, -1) === wanted);
+  const used = new Array(words.length).fill(false);
+  const find = (alias) => {
+    const parts = alias.split(/\s+/);
+    for (let i = 0; i + parts.length <= words.length; i += 1) {
+      if (parts.every((part, j) => !used[i + j] && same(words[i + j], part))) return { at: i, length: parts.length };
+    }
+    return null;
+  };
+  const longestFirst = (track) => trackAliases(track).sort((a, b) => b.length - a.length);
+  const own = new Set(String(first.name || '').toLowerCase().split(/\s+/));
+  for (const alias of longestFirst(first)) {
+    for (let hit = find(alias); hit; hit = find(alias)) used.fill(true, hit.at, hit.at + hit.length);
+  }
+  for (const track of tracks) {
+    if (track === first) continue;
+    for (const alias of longestFirst(track)) {
+      const parts = alias.split(/\s+/);
+      if (parts.every((part) => own.has(part) || COMMAND_WORDS.has(part))) continue;
+      const hit = find(alias);
+      // "the lead guitar": "lead" describes the guitar there
+      if (hit && !(alias === 'lead' && used[hit.at + 1])) return track;
+    }
+  }
+  return null;
+}
+
+// "mute the chorus", "solo the rest": what was said is a part of the song or a group,
+// not a track, so it must not turn into the selected track. Null when nothing like that
+// is the object: "turn it down in the chorus" is still about "it".
+const NOT_ONE_TRACK = 'chorus|verse|bridge|hook|intro|outro|song|session|project|takes?|region|loop|bars?|beat|rest|others?|mix|output|top|bottom|end|start|beginning|whole|overall';
+const PLACE_PHRASE_RE = new RegExp(`\\b(?:in|at|on|for|from|to|during|until|till|before|after|through|of)\\s+(?:the\\s+|this\\s+|that\\s+|my\\s+|last\\s+|next\\s+|whole\\s+)*(?:${NOT_ONE_TRACK})\\b`, 'gi');
+function notOneTrack(message) {
+  const said = String(message || '').toLowerCase().replace(PLACE_PHRASE_RE, ' ');
+  const word = said.match(new RegExp(`\\b(?:${NOT_ONE_TRACK})\\b`));
+  if (!word || /\b(?:it|track|(?:this|that|same) (?:one|thing))\b/.test(said)) return null;
+  return /^(?:whole|overall)$/.test(word[0]) ? 'the whole mix' : word[0];
+}
+
+// The track "it" means. In a "… then …" chain that is the track of the step before
+// (see chainBridge.js); otherwise it is the selected one.
+function subjectTrack(bridge) {
+  return typeof bridge.getSubjectTrack === 'function' ? bridge.getSubjectTrack() : bridge.getSelectedTrack();
+}
+
+// How a step names its track: by position and id, with the name it was shown under, so
+// that the action route can tell when that place holds another track by now. `unique`
+// lets it follow the track to its new place (a REAPER id is only a position).
+async function pinTrack(bridge, track) {
+  const name = track.name || '';
+  const list = await bridge.listTracks();
+  const sameName = ((list && Array.isArray(list.data) && list.data) || []).filter((tr) => (tr.name || '') === name).length;
+  const expect = { trackName: name, ...(name && sameName === 1 ? { unique: true } : {}) };
+  // A track that an earlier step of the same plan will create has no id or number yet.
+  return track.planned ? { expect } : { trackIndex: track.index, trackId: track.id, expect };
+}
+
+/**
+ * The track a message is about.
+ * @param {Object} [options]
+ * @param {string} [options.names] - the message without the words that belong to the
+ *   command, for working out a name that no track has
+ * @param {boolean} [options.placeIsFine] - "the takes for the chorus" may mean the
+ *   selected track
+ */
+async function targetTrack(bridge, message, options = {}) {
   const text = messageText(message);
+  const names = options.names === undefined ? message : options.names;
   // "this/that/current/selected track" always means the selected track. "It" is
   // only a pronoun ("turn the bass down, it's too loud"): named tracks win, and
   // with no name the selected track is used anyway.
@@ -491,6 +567,9 @@ async function targetTrack(bridge, message) {
       if (!scored.length || scored.some((s) => s.track === byNumber)) return { ok: true, data: byNumber };
       return { ok: true, data: null, conflict: { number: parseInt(num[1], 10), numbered: byNumber.name, named: scored[0].track.name } };
     }
+    // "mute the bass, not the drums", "make the adlibs quieter than the lead vocal"
+    const second = scored.length ? otherNamedTrack(list.data, message, scored[0].track) : null;
+    if (second) return { ok: true, data: null, multi: true, both: [scored[0].track.name, second.name] };
     if (scored.length > 1 && scored[0].score === scored[1].score) {
       const tied = scored.filter((s) => s.score === scored[0].score).map((s) => s.track);
       // "mute the vocals" with Lead Vocal and Vocal Double: a plural means several, so ask.
@@ -501,16 +580,31 @@ async function targetTrack(bridge, message) {
     }
     if (scored.length) return { ok: true, data: scored[0].track };
     // "mute kick" with no Kick track: say so, never fall back to the selected track.
-    const unknown = unknownTrackName(message) || leftoverNameWords(message).join(' ');
+    const unknown = unknownTrackName(names) || leftoverNameWords(names).join(' ');
     if (unknown) return { ok: true, data: null, unknown };
+    const group = options.placeIsFine ? null : notOneTrack(names);
+    if (group) return { ok: true, data: null, unknown: group, group };
   }
-  return bridge.getSelectedTrack();
+  return subjectTrack(bridge);
+}
+
+// "mute the delay on the vocal": the plugin was meant, not the whole track.
+function pluginOnly(message, trackName, verb) {
+  const fx = (String(message || '').match(/\b(?:reverb|verb|delay|echo|eq|equali[sz]er|compressor|compression|limiter|de-?esser|plug-?in|fx|effects?)\b/i) || [])[0];
+  if (!fx || new RegExp(`\\b${fx}\\b`, 'i').test(trackName)) return null;
+  return `That would ${verb} all of "${trackName}", not only the ${fx.toLowerCase()}, so nothing was changed. Say "bypass the ${fx.toLowerCase()} on ${trackName}" for the plugin, or "${verb} ${trackName}" for the whole track.`;
+}
+
+// "unmute … mute …" in one breath, about one track.
+function onOrOff(trackName, on, off) {
+  return `Do you want "${trackName}" ${on} or ${off}? I read both, so nothing was changed.`;
 }
 
 function whichTrackReply(selected) {
   if (selected.sendAsk) {
     return `Do you mean "${selected.sendAsk.track}" only in your headphones? That is its send to "${selected.sendAsk.cue}", which SessionPilot can't change yet; set it in REAPER's routing window. To change the whole headphone mix, say "headphones louder".`;
   }
+  if (selected.both) return `You named "${selected.both[0]}" and "${selected.both[1]}". I change one track at a time, so nothing was changed. Which one first?`;
   if (selected.multi) return 'I change one track at a time. Which track first?';
   if (selected.conflict) {
     const c = selected.conflict;
@@ -524,6 +618,9 @@ function whichTrackReply(selected) {
   }
   if (selected.unknown && /\b(?:headphones?|cue)\b/.test(selected.unknown)) {
     return 'There is no headphone cue mix track yet. Say "set up a headphone mix" to create one.';
+  }
+  if (selected.group) {
+    return `"${selected.group}" isn't a track, so nothing was changed. Name the track you mean, or select one and say "this track".`;
   }
   if (selected.unknown) {
     return `I don't see a track called "${selected.unknown}". Say a track's name, or select one and say "this track".`;
@@ -622,6 +719,7 @@ function midiTarget(selected, newTrackName) {
   if (track && (track.trackType === 'midi' || track.trackType === 'instrument')) {
     return {
       useSelected: true,
+      track,
       trackDesc: `on "${track.name || 'Track ' + track.index}"`,
       actions: []
     };
@@ -729,7 +827,7 @@ function extractArgs(message, intent) {
       const sectionPattern = /(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)\s*(?:at\s*)?(?:bar\s*)?(\d+)/gi;
       let match;
       while ((match = sectionPattern.exec(message)) !== null) {
-        sections.push({ name: match[1], bar: parseInt(match[2], 10) });
+        sections.push({ name: match[1], startBar: Math.max(1, parseInt(match[2], 10)) });
       }
       if (sections.length > 0) return { sections };
       return {};
@@ -1140,12 +1238,12 @@ function parseFxCommand(message) {
 async function fxTrack(bridge, words) {
   const phrase = String(words || '').trim();
   if (!phrase || /^(?:(?:this|that|the|my|selected|current)\s*)*(?:track|one|it|channel)?$/i.test(phrase)) {
-    const selected = await bridge.getSelectedTrack();
+    const selected = await (/\b(?:this|that|selected|current)\b/i.test(phrase) ? bridge.getSelectedTrack() : subjectTrack(bridge));
     return selected && selected.ok && selected.data
       ? { track: selected.data }
       : { ask: 'Which track? Name one, or select it first.' };
   }
-  const target = await targetTrack(bridge, phrase);
+  const target = await targetTrack(bridge, phrase, { placeIsFine: true });
   if (target.ambiguous || target.unknown || target.noNumber || target.multi || target.conflict || target.sendAsk) {
     return { ask: whichTrackReply(target) };
   }
@@ -1278,17 +1376,32 @@ async function handleDirectAction(bridge, matched, message) {
       return handleFxCommand(bridge, matched, message, baseContext);
 
     case 'arm_track': {
-      const selected = await targetTrack(bridge, message);
+      const selected = await targetTrack(bridge, message, { names: withoutSwitchWords(message, 'arm') });
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select a track first and I'll arm it for you.", [], 'advice');
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
+      const wanted = switchWanted(message, 'arm');
+      if (wanted === 'both') return buildResponse(onOrOff(trackName, 'armed', 'disarmed'), [], 'advice', baseContext);
+      if (wanted === 'off') {
+        return buildResponse(
+          `I'll disarm "${trackName}" so it won't record.`,
+          [{
+            type: 'disarmTrack',
+            args: await pinTrack(bridge, selected.data),
+            label: `Disarm "${trackName}"`,
+            requiresConfirmation: false
+          }],
+          matched.actionType,
+          { ...baseContext, doneMessage: `"${trackName}" is disarmed, so it won't record.` }
+        );
+      }
       return buildResponse(
         `I'll arm "${trackName}" for recording.`,
         [{
           type: 'armTrack',
-          args: { trackIndex: selected.data.index },
+          args: await pinTrack(bridge, selected.data),
           label: `Arm "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1310,7 +1423,7 @@ async function handleDirectAction(bridge, matched, message) {
         `I'll disarm "${trackName}" so it won't record.`,
         [{
           type: 'disarmTrack',
-          args: { trackIndex: selected.data.index },
+          args: await pinTrack(bridge, selected.data),
           label: `Disarm "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1329,12 +1442,12 @@ async function handleDirectAction(bridge, matched, message) {
         return buildResponse("Select a track first and I'll toggle its input monitoring.", [], 'advice', baseContext);
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
-      const enabled = !/\b(off|disable)\b/i.test(message);
+      const enabled = switchWanted(message, 'monitor') === 'on';
       return buildResponse(
         `I'll turn input monitoring ${enabled ? 'on' : 'off'} for "${trackName}".`,
         [{
           type: 'toggleMonitoring',
-          args: { trackIndex: selected.data.index, enabled },
+          args: { ...(await pinTrack(bridge, selected.data)), enabled },
           label: `Monitoring ${enabled ? 'on' : 'off'} for "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1354,7 +1467,7 @@ async function handleDirectAction(bridge, matched, message) {
         `I'll select "${trackName}".`,
         [{
           type: 'selectTrack',
-          args: { trackIndex: selected.data.index },
+          args: await pinTrack(bridge, selected.data),
           label: `Select "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1364,18 +1477,22 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'mute_track': {
-      const selected = await targetTrack(bridge, message);
+      const selected = await targetTrack(bridge, message, { names: withoutSwitchWords(message, 'mute') });
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to mute or unmute first.", [], 'advice', baseContext);
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
-      const enabled = !/\bun-?mute\b/i.test(message);
+      const wanted = switchWanted(message, 'mute');
+      if (wanted === 'both') return buildResponse(onOrOff(trackName, 'muted', 'unmuted'), [], 'advice', baseContext);
+      const enabled = wanted === 'on';
+      const plugin = pluginOnly(message, trackName, enabled ? 'mute' : 'unmute');
+      if (plugin) return buildResponse(plugin, [], 'advice', baseContext);
       return buildResponse(
         `I'll ${enabled ? 'mute' : 'unmute'} "${trackName}".`,
         [{
           type: 'muteTrack',
-          args: { trackIndex: selected.data.index, enabled },
+          args: { ...(await pinTrack(bridge, selected.data)), enabled },
           label: `${enabled ? 'Mute' : 'Unmute'} "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1385,18 +1502,22 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'solo_track': {
-      const selected = await targetTrack(bridge, message);
+      const selected = await targetTrack(bridge, message, { names: withoutSwitchWords(message, 'solo') });
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
         return buildResponse("Select the track you want to solo or unsolo first.", [], 'advice', baseContext);
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
-      const enabled = !/\bun-?solo\b/i.test(message);
+      const wanted = switchWanted(message, 'solo');
+      if (wanted === 'both') return buildResponse(onOrOff(trackName, 'soloed', 'unsoloed'), [], 'advice', baseContext);
+      const enabled = wanted === 'on';
+      const plugin = pluginOnly(message, trackName, enabled ? 'solo' : 'unsolo');
+      if (plugin) return buildResponse(plugin, [], 'advice', baseContext);
       return buildResponse(
         `I'll ${enabled ? 'solo' : 'unsolo'} "${trackName}".`,
         [{
           type: 'soloTrack',
-          args: { trackIndex: selected.data.index, enabled },
+          args: { ...(await pinTrack(bridge, selected.data)), enabled },
           label: `${enabled ? 'Solo' : 'Unsolo'} "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1411,7 +1532,7 @@ async function handleDirectAction(bridge, matched, message) {
       const what = parseRename(message).target;
       const plain = what.trim().replace(/^(?:the|my)\s+/i, '');
       const selected = !plain || /^(?:(?:this|that|current|selected)\s+)?track$|^(?:it|this|that)$/i.test(plain)
-        ? await bridge.getSelectedTrack()
+        ? await (/track$/i.test(plain) ? bridge.getSelectedTrack() : subjectTrack(bridge))
         : await targetTrack(bridge, `rename the ${plain}`);
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) {
         return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
@@ -1432,7 +1553,7 @@ async function handleDirectAction(bridge, matched, message) {
         `I'll rename "${oldName}" to "${args.name}".`,
         [{
           type: 'renameTrack',
-          args: { trackIndex: selected.data.index, name: args.name },
+          args: { ...(await pinTrack(bridge, selected.data)), name: args.name },
           label: `Rename "${oldName}" to "${args.name}"`,
           requiresConfirmation: false
         }],
@@ -1470,7 +1591,7 @@ async function handleDirectAction(bridge, matched, message) {
         `I'll duplicate "${trackName}" for you.`,
         [{
           type: 'duplicateTrack',
-          args: { trackIndex: selected.data.index },
+          args: await pinTrack(bridge, selected.data),
           label: `Duplicate "${trackName}"`,
           requiresConfirmation: false
         }],
@@ -1655,7 +1776,7 @@ async function handleDirectAction(bridge, matched, message) {
         reply,
         [{
           type: 'setTrackVolume',
-          args: { trackIndex: selected.data.index, volume: targetVolume },
+          args: { ...(await pinTrack(bridge, selected.data)), volume: targetVolume },
           label: `Set "${trackName}" volume to ${pctDisplay}%`,
           requiresConfirmation: bigBoost
         }],
@@ -1684,7 +1805,7 @@ async function handleDirectAction(bridge, matched, message) {
         `I'll pan "${trackName}" ${panLabel}.`,
         [{
           type: 'setTrackPan',
-          args: { trackIndex: selected.data.index, pan: panVal },
+          args: { ...(await pinTrack(bridge, selected.data)), pan: panVal },
           label: `Pan "${trackName}" ${panLabel}`,
           requiresConfirmation: false
         }],
@@ -1693,21 +1814,24 @@ async function handleDirectAction(bridge, matched, message) {
       );
     }
 
-    case 'undo': {
-      return buildResponse(
-        "I'll undo the last action in REAPER.",
-        [{
-          type: 'undo',
-          args: {},
-          label: 'Undo last action',
-          requiresConfirmation: false
-        }],
-        matched.actionType,
-        baseContext
-      );
-    }
-
+    case 'undo':
     case 'redo': {
+      if (/\b(?:two|three|four|five|six|seven|eight|nine|ten|twice|both|few|couple|several|all|everything|\d+)\b/i.test(message)) {
+        return buildResponse(`I ${matched.intent} one step at a time, so nothing was changed. Say "${matched.intent}" once for each step.`, [], 'advice', baseContext);
+      }
+      if (matched.intent === 'undo') {
+        return buildResponse(
+          "I'll undo the last action in REAPER.",
+          [{
+            type: 'undo',
+            args: {},
+            label: 'Undo last action',
+            requiresConfirmation: false
+          }],
+          matched.actionType,
+          baseContext
+        );
+      }
       return buildResponse(
         "I'll redo the last undone action.",
         [{
@@ -1849,7 +1973,7 @@ async function handleDirectAction(bridge, matched, message) {
       actions.push({
         type: 'insertMidiNotes',
         args: {
-          target: midi.useSelected ? 'selected' : undefined,
+          ...(midi.useSelected ? await pinTrack(bridge, midi.track) : {}),
           notes: allNotes,
           itemName: `Chords: ${chordDisplay}`,
           startPositionQN: null
@@ -1899,7 +2023,7 @@ async function handleDirectAction(bridge, matched, message) {
       actions.push({
         type: 'insertMidiNotes',
         args: {
-          target: midi.useSelected ? 'selected' : undefined,
+          ...(midi.useSelected ? await pinTrack(bridge, midi.track) : {}),
           notes: allNotes,
           itemName: `${args.scaleName} Scale Run`
         },
@@ -1945,7 +2069,7 @@ async function handleDirectAction(bridge, matched, message) {
         [...midi.actions, {
           type: 'insertMidiNotes',
           args: {
-            target: midi.useSelected ? 'selected' : undefined,
+            ...(midi.useSelected ? await pinTrack(bridge, midi.track) : {}),
             notes: allNotes,
             itemName: 'MIDI Notes'
           },
@@ -2094,7 +2218,7 @@ async function handleDirectAction(bridge, matched, message) {
         [{
           type: 'setFxParameter',
           args: {
-            trackIndex: selected.data.index,
+            ...(await pinTrack(bridge, selected.data)),
             fxIndex: hit.fx.index,
             paramIndex: hit.paramIndex,
             fxName: hit.fx.name,
@@ -2258,7 +2382,7 @@ module.exports = {
       // "comp the takes on the drums": the track named, not the selected one.
       const compOn = matched.intent === 'comp_takes' && message.match(/\b(?:on|for|from|of)\s+(.+)$/i);
       if (compOn) {
-        const named = await targetTrack(bridge, `select ${compOn[1]}`);
+        const named = await targetTrack(bridge, `select ${compOn[1]}`, { placeIsFine: true });
         if (named.ambiguous || named.unknown || named.noNumber || named.multi || named.conflict || named.sendAsk) {
           return buildResponse(whichTrackReply(named), [], 'advice', { route: 'rule_based', intent: matched.intent });
         }

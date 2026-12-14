@@ -219,7 +219,7 @@ module.exports = function createSessionRoutes(bridge) {
 
   router.post('/api/session-templates', async (req, res) => {
     try {
-      const { name, description } = req.body;
+      const { name, description } = req.body || {};
       const template = await templateService.saveTemplate(bridge, name, description);
       res.json({ ok: true, data: template });
     } catch (e) {

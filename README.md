@@ -44,7 +44,7 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Monitoring and input level diagnostics
 - Marker navigation ("go to chorus", "jump to verse 2")
 - Undo/redo with history log. With REAPER connected this is REAPER's own undo; the simulated session undoes its last 50 changes
-- Export/bounce workflows (mix, stems, or both)
+- Start a render of the mix or stems with the settings last used in REAPER's Render window
 
 ### MIDI Composition
 - Natural language MIDI composition — chord progressions, scale runs, and direct note entry
@@ -237,13 +237,13 @@ Method signatures use JSON-schema-friendly argument objects.
 | quickPunchLoop | Loop punch-in with pre-roll and auto-crossfade |
 | manageFxChain | List, remove, or bypass FX plugins on tracks (loading an FX chain: simulated session only) |
 | batchRecording | Playlist-style multi-song recording setup with markers and regions |
-| exportBounce | Render/export mix, stems, or both |
+| exportBounce | Start REAPER's render of the mix, stems, or both. Format, sample rate, bit depth, folder and the stems setting come from REAPER's Render window; set them there first |
 
 A workflow runs as a whole when you confirm it. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
 
 ## Direct Actions
 
-These actions have no workflow preview. Spoken, a safe action runs at once. Typed, these run at once too, in both modes, when the message is that command and nothing else: play, stop, pause, record, go to a bar, a section, the start or the end, arm, disarm, monitoring, mute, solo, undo and redo. Anything else you type is shown as a proposed action and runs when you click **Execute All** or type "yes"; type "cancel" to drop it. While REAPER is playing or recording, "stop" always means the transport:
+These actions have no workflow preview. Spoken, a safe action runs at once. Typed, these run at once too, in both modes, when the message is that command and nothing else: play, stop, pause, record, go to a bar, a section, the start or the end, arm, disarm, monitoring, mute, solo, undo and redo. Anything else you type is shown as a proposed action and runs when you click **Execute All** or type "yes"; type "cancel" to drop it. SessionPilot changes one track at a time: a command that names two tracks, or something that isn't a track ("mute the chorus"), changes nothing and is asked about. While REAPER is playing or recording, "stop" always means the transport:
 
 | Action | Description |
 |--------|-------------|
@@ -265,7 +265,7 @@ These actions have no workflow preview. Spoken, a safe action runs at once. Type
 | getTrackFx, removeFx, toggleFxBypass | FX management |
 | getTrackPeaks | Real-time peak meter data |
 | undo, redo | Undo/redo history |
-| renderProject, renderStems | Rendering/export |
+| renderProject, renderStems | Start a render with the settings last used in REAPER |
 
 ## Keyboard Shortcuts
 
@@ -417,7 +417,7 @@ You can chain multiple commands with "then":
 - "Go to bar 8 then hit play"
 - "Stop then go to start"
 
-Typed, a chain becomes one plan that lists every step; click **Confirm plan**, or type "yes", and the steps run in the order you typed them. Spoken, each part runs in turn, as if you had said it on its own. Either way the chain stops at a part SessionPilot can't act on (a track it can't find, for example) and tells you what it left out. Each part is worked out before the earlier ones have run, so "create a track called Harmony then arm Harmony" stops at the second part; send that one afterwards.
+Typed, a chain becomes one plan that lists every step; click **Confirm plan**, or type "yes", and the steps run in the order you typed them. Spoken, each part runs in turn, as if you had said it on its own. Either way the chain stops at a part SessionPilot can't act on (a track it can't find, for example) and tells you what it left out. "It" means the track of the step before, so "select the bass then mute it" mutes the bass, and "create a track called Harmony then arm it" arms the new track. A step checks its track again just before it runs. If that place now holds another track, the step finds its own track by name or changes nothing and tells you.
 
 ## Data and AI services
 

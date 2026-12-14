@@ -323,7 +323,7 @@ test('"stop" stops a recording, typed or spoken, even with something waiting for
     await send('stop');
     assert.strictEqual((await transport()).state, 'stopped');
     assert.strictEqual(replies().at(-1), 'Done! Transport stopped.');
-    if (send === type) assert.strictEqual(store.pendingActions, waiting, 'the plan is still there');
+    assert.strictEqual(store.pendingActions, waiting, 'the plan is still there');
     store.pendingActions = [];
   }
 });
@@ -347,8 +347,9 @@ test('only the whole message counts as an instant command', () => {
   const instant = (m) => { const c = ai.classifyIntent(m); return Boolean(c && isInstantCommand(m, c.intent)); };
   for (const m of ['stop', 'STOP!!', 'stop stop', 'please stop', 'can you stop the recording', 'ok stop now', 'stop it', 'hit stop', 'play', 'play it back', 'pause',
     'record', "let's record", 'go to bar 12', 'go to the chorus', 'go to verse 2', 'from the top', 'undo that', 'redo', 'arm it', 'arm track 3', 'disarm the vocal',
-    'unmute the drums', 'un-mute the bass', 'solo bass', 'monitor on', 'turn off monitoring on the adlibs']) assert.ok(instant(m), m);
-  for (const m of ['stop muting the drums', 'play the chorus louder', 'undo the mute on the bass', 'mute the drums in the chorus', 'mute the bass and solo the drums',
+    'unmute the drums', 'mute the bass, please', 'ok, stop', 'stop, stop', 'un-mute the bass', 'solo bass', 'monitor on', 'turn off monitoring on the adlibs']) assert.ok(instant(m), m);
+  for (const m of ['mute the bass, not the drums', 'unmute the bass, mute the drums', 'solo bass & drums', 'mute the adlibs / arm the lead vocal',
+    'mute the bass no wait the drums', 'mute the drums instead of the bass', 'stop muting the drums', 'play the chorus louder', 'undo the mute on the bass', 'mute the drums in the chorus', 'mute the drums on the chorus', 'mute the bass and solo the drums',
     'mute the vocal at bar 8', "don't stop", 'should I stop?', 'play from the top', 'I want to solo over the bridge', 'turn the bass down', 'create a track called Stop']) assert.ok(!instant(m), m);
 });
 
@@ -444,4 +445,155 @@ test('saying "yes" to a plan of several steps runs every step, not just the firs
   await say('yes');
   assert.deepStrictEqual(executed.map((p) => p.actionType), ['goToPosition', 'play']);
   assert.strictEqual(replies().at(-1), 'Done! Completed all 2 steps of the plan.');
+});
+
+const named = async (name) => (await bridge.listTracks()).data.find((t) => t.name === name);
+
+test('typed: naming two tracks, a song section or a plugin changes nothing and says so', async () => {
+  for (const [said, reply] of [
+    ['mute the bass, not the drums', /"Drums Bus" and "Bass Synth".*one track at a time/],
+    ['unmute the bass, mute the drums', /one track at a time/],
+    ['solo bass & drums', /one track at a time/],
+    ['mute the adlibs / arm the lead vocal', /one track at a time/],
+    ['make the adlibs quieter than the lead vocal', /one track at a time/],
+    ['mute the chorus', /"chorus" isn't a track/],
+    ['solo the beat', /"beat" isn't a track/],
+    ['mute the rest', /"rest" isn't a track/],
+    ['turn the mix down', /"mix" isn't a track/],
+    ['mute the delay on the vocal', /all of "Lead Vocal", not only the delay/],
+    ['undo the last two', /one step at a time/]
+  ]) {
+    store.pendingActions = [];
+    await type(said);
+    assert.deepStrictEqual(executed, [], said);
+    assert.deepStrictEqual(store.pendingActions, [], said);
+    assert.match(replies().at(-1), reply, said);
+  }
+});
+
+test('typed "solo off", "take the bass off mute" and "stop monitoring" turn it off', async () => {
+  const lead = await named('Lead Vocal');
+  await bridge.soloTrack({ trackId: lead.id, enabled: true });
+  await type('solo off');
+  assert.strictEqual((await named('Lead Vocal')).isSolo, false);
+  assert.strictEqual(replies().at(-1), 'Done! Unsoloed "Lead Vocal".');
+
+  await type('mute the bass');
+  assert.strictEqual((await named('Bass Synth')).isMuted, true);
+  await type('take the bass off mute');
+  assert.strictEqual(store.pendingActions.actions[0].args.enabled, false);
+  store.pendingActions = [];
+  await type('stop monitoring the vocal');
+  assert.strictEqual(store.pendingActions.actions[0].args.enabled, false);
+});
+
+test('in a chain, "it" is the track of the step before, typed and spoken', async () => {
+  await type('select the bass then mute it');
+  assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.label), ['Select "Bass Synth"', 'Mute "Bass Synth"']);
+  await type('yes');
+  assert.strictEqual((await named('Bass Synth')).isMuted, true);
+  assert.strictEqual((await named('Lead Vocal')).isMuted, false);
+
+  await say('select the drums then mute it');
+  assert.strictEqual((await named('Drums Bus')).isMuted, true);
+  assert.strictEqual((await named('Lead Vocal')).isMuted, false);
+
+  const armedBefore = (await named('Lead Vocal')).isArmed;
+  await bridge.disarmTrack({ trackId: (await named('Lead Vocal')).id });
+  for (const [send, name] of [[type, 'Harmony'], [say, 'Whisper']]) {
+    await send(`create a track called ${name} then arm it`);
+    if (send === type) {
+      assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.label), [`Create track "${name}"`, `Arm "${name}"`]);
+      await type('yes');
+    }
+    assert.strictEqual((await named(name)).isArmed, true, name);
+    assert.strictEqual((await named('Lead Vocal')).isArmed, false, `${name}: not the old selection (${armedBefore})`);
+  }
+});
+
+test('a step follows its track when tracks above it were added, and never runs on another', async () => {
+  // REAPER's ids are positions: after a duplicate, every id below belongs to another track.
+  const real = bridge;
+  const byPosition = async () => (await real.listTracks()).data.map((t, i) => ({ ...t, id: `track_${i}`, index: i }));
+  const realId = async (id) => (await real.listTracks()).data[parseInt(String(id).split('_')[1], 10)].id;
+  bridge = new Proxy(real, { get(target, prop) {
+    if (prop === 'listTracks') return async () => ({ ok: true, data: await byPosition() });
+    if (prop === 'getSelectedTrack') return async () => ({ ok: true, data: (await byPosition()).find((t) => t.isSelected) || null });
+    const value = target[prop];
+    if (['muteTrack', 'duplicateTrack', 'renameTrack'].includes(prop)) return async (a) => value.call(target, { ...a, trackId: await realId(a.trackId) });
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  await syncTracks();
+
+  await type('duplicate the bass then mute the adlibs');
+  await type('yes');
+  assert.deepStrictEqual((await byPosition()).filter((t) => t.isMuted).map((t) => t.name), ['Adlibs']);
+
+  // Another tab adds a track between the proposal and the "yes".
+  await type('rename guitar l to Gtr');
+  await real.duplicateTrack({ trackId: (await real.listTracks()).data[0].id });
+  await type('yes');
+  const after = (await byPosition()).map((t) => t.name);
+  assert.ok(after.includes('Gtr') && !after.includes('Guitar L'), after.join());
+  assert.ok(after.includes('Bass Synth'), after.join());
+
+  // The track is gone: nothing else takes its place.
+  await type('rename the adlibs to Ads');
+  await real.renameTrack({ trackId: (await real.listTracks()).data.find((t) => t.name === 'Adlibs').id, name: 'Other' });
+  await type('yes');
+  assert.match(replies().at(-1), /"Adlibs" was moved, renamed or deleted/);
+  assert.ok(!(await byPosition()).some((t) => t.name === 'Ads'));
+});
+
+test('"stop" does not wait behind a reply that is still on its way', async () => {
+  await type('arm the lead vocal');
+  await type('record');
+  assert.strictEqual((await transport()).state, 'recording');
+  const { sendChat } = SP.API;
+  let answer;
+  SP.API.sendChat = (message) => { chatSent.push(message); return new Promise((resolve) => { answer = resolve; }); };
+  try {
+    element('chat-input').value = 'what would you do with this vocal?';
+    element('chat-send').handlers.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    element('chat-input').value = 'stop';
+    element('chat-send').handlers.click();
+    assert.strictEqual(store.chatMessages.at(-1).content, 'stop', 'the message shows at once');
+    for (let i = 0; i < 100 && (await transport()).state === 'recording'; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.strictEqual((await transport()).state, 'stopped');
+    answer({ ok: true, message: 'Late reply.', proposedActions: [] });
+    await SP.Chat.sendMessage('');
+    assert.strictEqual(replies().at(-1), 'Late reply.');
+  } finally {
+    SP.API.sendChat = sendChat;
+  }
+});
+
+test('commands spoken quickly one after the other run in that order', async () => {
+  const speak = (transcript) => { const r = [{ transcript }]; r.isFinal = true; recognizer.onresult({ resultIndex: 0, results: [r] }); };
+  const { executeAction } = SP.API;
+  let first = true;
+  SP.API.executeAction = async (payload) => {
+    if (first) { first = false; await new Promise((resolve) => setTimeout(resolve, 60)); } // the first one is slow
+    return executeAction(payload);
+  };
+  try {
+    speak('mute the drums');
+    speak('unmute the drums');
+    for (let i = 0; i < 100 && executed.length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual(executed.map((p) => p.args.enabled), [true, false]);
+    assert.strictEqual((await named('Drums Bus')).isMuted, false);
+  } finally {
+    SP.API.executeAction = executeAction;
+  }
+});
+
+test('a message that is too long is refused at once', async () => {
+  const res = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'lead double '.repeat(5000) }) });
+  assert.strictEqual(res.status, 400);
+  assert.match((await res.json()).error, /too long/);
+  await type('lead double '.repeat(5000));
+  assert.deepStrictEqual(chatSent, []);
+  assert.match(replies().at(-1), /too long to send/);
 });

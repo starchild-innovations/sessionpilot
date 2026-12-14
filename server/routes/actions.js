@@ -41,11 +41,11 @@ const DIRECT_ACTION_MAP = {
       insertIndex: args.insertIndex,
       parentTrackId: args.parentTrackId
     }),
-  renameTrack: async (bridge, args) =>
-    bridge.renameTrack({
-      trackId: await resolveTrackId(bridge, args),
-      name: args.name
-    }),
+  renameTrack: async (bridge, args) => {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!name) return refused('Give the track a name. Nothing was renamed.');
+    return bridge.renameTrack({ trackId: await resolveTrackId(bridge, args), name });
+  },
   setTrackColor: async (bridge, args) =>
     bridge.setTrackColor({
       trackId: await resolveTrackId(bridge, args),
@@ -270,21 +270,34 @@ async function bridgeConnected(bridge) {
 
 // A confirmed step carries the track and plugin it was described with
 // (args.expect). If the session has changed since, so that the same id or slot
-// is now something else, refuse instead of changing the wrong thing.
+// is now something else, refuse instead of changing the wrong thing. A REAPER id is
+// only a position, so a track added above moves every id below it: when the step says
+// its track's name was the only one (expect.unique), follow that name to its new place.
 const EXPECT_TRIES = 6;
 const EXPECT_WAIT_MS = 300; // REAPER writes its track list about three times a second
 async function checkExpected(bridge, args) {
   const { expect, ...rest } = args;
   if (!expect || typeof expect !== 'object') return { args: rest };
 
-  const trackId = await resolveTrackId(bridge, rest);
+  const placed = Boolean(rest.trackId) || (rest.trackIndex !== undefined && rest.trackIndex !== null);
+  let trackId = await resolveTrackId(bridge, rest);
   if (typeof expect.trackName === 'string') {
     let matches = false;
     for (let i = 0; i < EXPECT_TRIES && !matches; i++) {
       if (i > 0) await new Promise((resolve) => setTimeout(resolve, EXPECT_WAIT_MS));
       const list = await bridge.listTracks();
-      const track = ((list && Array.isArray(list.data) && list.data) || []).find((t) => t.id === trackId);
+      const tracks = (list && Array.isArray(list.data) && list.data) || [];
+      // No place given: a track an earlier step of the plan made. REAPER selected it.
+      if (!placed) trackId = (tracks.find((t) => t.isSelected) || {}).id || trackId;
+      const track = tracks.find((t) => t.id === trackId);
       matches = Boolean(track) && (track.name || '') === expect.trackName;
+      if (!matches && (expect.unique === true || !placed)) {
+        const named = tracks.filter((t) => (t.name || '') === expect.trackName);
+        if (named.length === 1) {
+          trackId = named[0].id;
+          matches = true;
+        }
+      }
     }
     if (!matches) {
       return { error: `The track "${expect.trackName}" was moved, renamed or deleted after this was planned, so nothing was changed. Ask for it again.` };
@@ -304,7 +317,24 @@ async function checkExpected(bridge, args) {
       return { args: { ...rest, trackId, fxIndex: slots[0] } };
     }
   }
-  return { args: rest };
+  return { args: trackId ? { ...rest, trackId } : rest };
+}
+
+// Lists a workflow walks through. Anything else there would fail half-way with a
+// message such as "sections.map is not a function".
+const LIST_ARGS = ['sections', 'songs', 'stemTracks'];
+function badWorkflowArgs(args) {
+  const wrong = LIST_ARGS.find((name) => args[name] !== undefined && args[name] !== null
+    && !(Array.isArray(args[name]) && args[name].every((item) => item !== null && item !== undefined)));
+  return wrong ? `"${wrong}" must be a list. Nothing was changed.` : null;
+}
+
+// What to say when a request fails inside the server. JavaScript's own words ("x is not
+// a function") help nobody.
+function plainFailure(e, what) {
+  return e instanceof TypeError || e instanceof ReferenceError
+    ? `${what} could not be carried out: something in the request was not what it expects.`
+    : e.message;
 }
 
 const DIRECT_ACTION_NAMES = Object.keys(DIRECT_ACTION_MAP);
@@ -330,6 +360,8 @@ module.exports = function createActionRoutes(bridge) {
       if (!workflow && (typeof actionType !== 'string' || !Object.hasOwn(DIRECT_ACTION_MAP, actionType))) {
         return res.json({ ok: false, error: 'Unknown action type: ' + String(actionType).slice(0, 80) });
       }
+
+      if (workflow && badWorkflowArgs(args)) return res.json({ ok: false, error: badWorkflowArgs(args) });
 
       // Without REAPER nothing can change. Say so at once, instead of waiting for
       // each step to time out and then reporting the workflow as done.
@@ -405,22 +437,26 @@ module.exports = function createActionRoutes(bridge) {
       return res.json({ ok: false, error: 'Must provide either workflow or actionType' });
     } catch (e) {
       console.error('Action execute error:', e);
-      res.json({ ok: false, error: e.message });
+      const { workflow, actionType } = req.body || {};
+      res.json({ ok: false, error: plainFailure(e, `"${workflow || actionType}"`) });
     }
   });
 
   // POST /api/actions/preview - preview a workflow without executing
   router.post('/api/actions/preview', async (req, res) => {
     try {
-      const { workflow, args = {} } = req.body;
-      if (!workflow) {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { workflow } = body;
+      const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
+      if (!workflow || typeof workflow !== 'string') {
         return res.json({ ok: false, error: 'Workflow name is required' });
       }
+      if (badWorkflowArgs(args)) return res.json({ ok: false, error: badWorkflowArgs(args) });
       const result = await workflowService.previewWorkflow(bridge, workflow, args);
       res.json(result);
     } catch (e) {
       console.error('Action preview error:', e);
-      res.json({ ok: false, error: e.message });
+      res.json({ ok: false, error: plainFailure(e, 'The preview') });
     }
   });
 

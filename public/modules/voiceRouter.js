@@ -71,8 +71,66 @@ window.SessionPilot.VoiceRouter = (() => {
     return State().get('tracks') || [];
   }
 
+  // Set when a lookup came down to the selected track: in a chain "it" is the track of
+  // the step before, which the server works out (see route()).
+  let usedSelection = false;
   function getSelectedTrack() {
+    usedSelection = true;
     return State().get('selectedTrack');
+  }
+
+  // Whether a command turns mute, solo, record arm or monitoring on or off: the same
+  // rules as server/services/switchWords.js, so typed and spoken agree.
+  const SWITCH_WORDS = {
+    mute: 'mut(?:e|ed|ing)',
+    solo: 'solo(?:ed|ing|d)?',
+    arm: '(?:rec(?:ord)? ?)?(?:arm(?:ed|ing)?|enabled?)',
+    monitor: '(?:input )?monitor(?:ed|ing)?'
+  };
+  function switchWanted(message, kind) {
+    const text = String(message || '').toLowerCase().replace(/['\u2019]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const word = SWITCH_WORDS[kind];
+    const has = (pattern) => new RegExp(pattern).test(text);
+
+    // "turn off monitoring on the lead vocal": the "on" there belongs to the track.
+    if (kind === 'monitor') return has('\\b(?:off|disable|stop|no longer|unmonitor)\\b') ? 'off' : 'on';
+
+    const name = '(?:(?!and\\b|then\\b|but\\b)\\w+ ){0,4}';
+    const off = has(`\\boff (?:of )?(?:the )?${word}\\b`)
+      || has(`\\b${word} (?:\\w+ )?off\\b`)
+      || has(`\\b(?:turn|switch|take|shut) (?:\\w+ )*?${word} (?:\\w+ )*?off\\b`)
+      || has(`\\b(?:turn|switch|shut) off ${name}${word}\\b`)
+      || has(`\\bstop (?:the )?${word}\\b`)
+      || has(`\\b(?:disable|remove|cancel|lift|get rid of|no longer|not be) ${name}${word}\\b`);
+    const undone = has(`\\b(?:un|dis) ?${word}\\b`);
+    const stillOn = has(`\\b(?:turn|switch) on (?:the )?${word}\\b`)
+      || has(`\\b(?:turn|switch) (?:the )?${word} (?:back )?on\\b`)
+      || (undone && new RegExp(`\\b${kind}\\b`).test(text.replace(new RegExp(`\\b(?:un|dis) ?${word}\\b`, 'g'), ' ')));
+
+    if ((off || undone) && stillOn) return 'both';
+    return off || undone ? 'off' : 'on';
+  }
+
+  // What is left of "take the bass off mute" once the switch is read: "the bass".
+  function switchTarget(text, kind) {
+    const said = String(text || '');
+    if (switchWanted(said, kind) === 'on' && !/\b(?:turn|switch|enable|on)\b/i.test(said)) {
+      return said.replace(new RegExp(`\\b${SWITCH_WORDS[kind]}\\b`, 'i'), ' ').replace(/\s+/g, ' ').trim();
+    }
+    return said
+      .replace(new RegExp(`\\b(?:un-?|dis)?${SWITCH_WORDS[kind].replace(/ /g, '[ -]')}\\b`, 'gi'), ' ')
+      .replace(/\b(?:turn|switch|shut|take|stop|disable|enable|remove|cancel|lift|get\s+rid\s+of|no\s+longer|off|from|back|input|on|for|of)\b/gi, ' ')
+      .replace(/\b(?:the|my)\s+(?=(?:the|my)\b|$)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // A step names its track by id and by the name it had, so the server can tell when
+  // that id belongs to another track by now (a REAPER id is only a position).
+  function pin(track, args = {}) {
+    const name = track.name || '';
+    const unique = Boolean(name) && getTracks().filter((tr) => (tr.name || '') === name).length === 1;
+    return { trackId: track.id, ...args, expect: { trackName: name, ...(unique ? { unique: true } : {}) } };
   }
 
   function buildTrackAliases(track) {
@@ -255,6 +313,47 @@ window.SessionPilot.VoiceRouter = (() => {
     return m ? m[1] : null;
   }
 
+  // The second track named in "the bass not the drums", once the words for the first are
+  // set aside; null when there is none. The server has the same check (otherNamedTrack).
+  function otherNamedTrack(words, first) {
+    const said = normalizeText(words).split(' ').filter(Boolean);
+    const same = (word, wanted) => word === wanted || (word.length > 3 && /s$/.test(word) && word.slice(0, -1) === wanted);
+    const used = new Array(said.length).fill(false);
+    const find = (alias) => {
+      const parts = alias.split(' ');
+      for (let i = 0; i + parts.length <= said.length; i += 1) {
+        if (parts.every((part, j) => !used[i + j] && same(said[i + j], part))) return { at: i, length: parts.length };
+      }
+      return null;
+    };
+    const GENERIC = /^(?:track|tracks|audio|midi|channel|input|group|folder|the|this|that)$/;
+    const namesOf = (track) => {
+      const name = normalizeText(track.name);
+      if (/^track \d+$/.test(name)) return [name];
+      const single = name.split(' ').filter((w) => w.length > 3 && !GENERIC.test(w));
+      return [...new Set([...buildTrackAliases(track), name.replace(/\s+bus$/, ''), ...single])]
+        .filter((alias) => alias.length > 2 && !GENERIC.test(alias))
+        .sort((a, b) => b.length - a.length);
+    };
+    const own = new Set(normalizeText(first.name).split(' '));
+    namesOf(first).forEach((alias) => {
+      for (let hit = find(alias); hit; hit = find(alias)) used.fill(true, hit.at, hit.at + hit.length);
+    });
+    for (const track of getTracks()) {
+      if (track.id === first.id) continue;
+      for (const alias of namesOf(track)) {
+        if (alias.split(' ').every((part) => own.has(part) || COMMAND_WORDS.has(part))) continue;
+        const hit = find(alias);
+        if (hit && !(alias === 'lead' && used[hit.at + 1])) return track;
+      }
+    }
+    return null;
+  }
+
+  function twoTracks(first, second) {
+    return `You named "${first.name}" and "${second.name}". I change one track at a time, so nothing was changed. Which one first?`;
+  }
+
   // "solo bass and drums": two different tracks named.
   function namesSeveralTracks(words) {
     const parts = String(words || '').split(/\s+(?:and|plus)\s+/).filter(Boolean);
@@ -268,7 +367,6 @@ window.SessionPilot.VoiceRouter = (() => {
 
   function resolveTrackReference(targetPhrase) {
     lastProblem = null;
-    const selectedTrack = getSelectedTrack();
     const normalizedTarget = normalizeText(spokenTrackNumbers(targetPhrase));
     if (isMultiTrack(targetPhrase)) { lastProblem = ONE_AT_A_TIME; return null; }
     const byNumber = trackByNumber(targetPhrase);
@@ -277,9 +375,9 @@ window.SessionPilot.VoiceRouter = (() => {
     const bareTarget = normalizedTarget.replace(/\b(the|please|now|just|again|for me)\b/g, ' ').replace(/\s+/g, ' ').trim();
     // "arm track", "mute the track": no track is named, so it is the selected one,
     // as it is when typed.
-    if (!bareTarget || bareTarget === 'track') return selectedTrack || null;
+    if (!bareTarget || bareTarget === 'track') return getSelectedTrack() || null;
     if (/^(selected|current|this|that|it)( track| one)?$/.test(bareTarget)) {
-      return selectedTrack || null;
+      return getSelectedTrack() || null;
     }
 
     // Score names on the words other than "track N"; plurals also match ("the guitars").
@@ -292,6 +390,8 @@ window.SessionPilot.VoiceRouter = (() => {
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score)
       : [];
+    const second = scored.length && !byNumber ? otherNamedTrack(nameWords, scored[0].track) : null;
+    if (second) { lastProblem = twoTracks(scored[0].track, second); return null; }
     const picked = pickTrack(scored, byNumber, numberSaid(targetPhrase), singularWords !== nameWords);
     if (picked !== undefined) return picked;
     const left = leftoverNameWords(targetPhrase);
@@ -323,6 +423,8 @@ window.SessionPilot.VoiceRouter = (() => {
       .map((track) => ({ track, score: Math.max(scoreTrackMatch(track, phrase), scoreTrackMatch(track, singular)) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score);
+    const second = scored.length && !byNumber ? otherNamedTrack(text, scored[0].track) : null;
+    if (second) { lastProblem = twoTracks(scored[0].track, second); return null; }
     const picked = pickTrack(scored, byNumber, numberSaid(text), singular !== phrase);
     if (picked !== undefined) return picked;
     // "turn up kick" with no Kick track: say so, never use the selected track.
@@ -333,7 +435,23 @@ window.SessionPilot.VoiceRouter = (() => {
         : `I don't see a track called "${left.join(' ')}". Say a track's name or number.`;
       return null;
     }
+    const group = notOneTrack(text);
+    if (group) {
+      lastProblem = `"${group}" isn't a track, so nothing was changed. Name the track you mean, or select one and say "this track".`;
+      return null;
+    }
     return getSelectedTrack(); // no track named
+  }
+
+  // "make the chorus louder", "turn the mix down": a part of the song or a group, not a
+  // track, so it must not turn into the selected track (the same rule as typed chat).
+  const NOT_ONE_TRACK = 'chorus|verse|bridge|hook|intro|outro|song|session|project|takes?|region|loop|bars?|beat|rest|others?|mix|output|top|bottom|end|start|beginning|whole|overall';
+  const PLACE_PHRASE_RE = new RegExp(`\\b(?:in|at|on|for|from|to|during|until|till|before|after|through|of)\\s+(?:the\\s+|this\\s+|that\\s+|my\\s+|last\\s+|next\\s+|whole\\s+)*(?:${NOT_ONE_TRACK})\\b`, 'gi');
+  function notOneTrack(text) {
+    const said = String(text || '').toLowerCase().replace(PLACE_PHRASE_RE, ' ');
+    const word = said.match(new RegExp(`\\b(?:${NOT_ONE_TRACK})\\b`));
+    if (!word || /\b(?:it|track|(?:this|that|same) (?:one|thing))\b/.test(said)) return null;
+    return /^(?:whole|overall)$/.test(word[0]) ? 'the whole mix' : word[0];
   }
 
   // "turn the click up" with no Click track: the word named, or null.
@@ -474,7 +592,7 @@ window.SessionPilot.VoiceRouter = (() => {
 
     const args = actionConfig.argsBuilder
       ? actionConfig.argsBuilder(resolvedTrack, text)
-      : { trackId: resolvedTrack.id };
+      : pin(resolvedTrack);
 
     return {
       kind: 'execute',
@@ -514,7 +632,23 @@ window.SessionPilot.VoiceRouter = (() => {
     + `|take\\s+(?:the|my|all|that|this)\\b.*\\b${FX_THING}\\b.*\\boff\\b)`, 'i');
   const FX_LIST_RE = /^\s*(?:please\s+)?(?:show|list)\b.*\b(?:plug-?ins?|fx|effects?)\b/i;
 
-  async function route(transcript) {
+  /**
+   * @param {string} transcript
+   * @param {Object} [options]
+   * @param {Array} [options.chain] - the steps that ran before this part of a chain. A
+   *   part that depends on them ("… then arm it", or a track one of them made) goes to
+   *   the server, which knows what they did; this page may not have heard yet.
+   */
+  async function route(transcript, options = {}) {
+    usedSelection = false;
+    lastProblem = null;
+    const routed = await routeCommand(transcript);
+    const chained = Array.isArray(options.chain) && options.chain.length > 0;
+    if (chained && (usedSelection || (routed.kind === 'handled' && lastProblem))) return { kind: 'fallback' };
+    return routed;
+  }
+
+  async function routeCommand(transcript) {
     if (isNoiseTranscript(transcript)) {
       return { kind: 'ignore' };
     }
@@ -559,79 +693,36 @@ window.SessionPilot.VoiceRouter = (() => {
 
       return {
         kind: 'execute',
-        pending: makePendingAction('selectTrack', { trackId: resolvedTrack.id }, `Select "${resolvedTrack.name}"`),
+        pending: makePendingAction('selectTrack', pin(resolvedTrack), `Select "${resolvedTrack.name}"`),
         successMessage: `Selected "${resolvedTrack.name}".`
       };
     }
 
-    if (/\b(disarm|unarm)\b/.test(text)) {
-      return routeTrackControl(text, {
-        pattern: /\b(disarm|unarm)\b/,
-        actionType: 'disarmTrack',
-        labelBuilder: (track) => `Disarm "${track.name}"`,
-        successBuilder: (track) => `Disarmed "${track.name}".`
-      });
-    }
+    // "mute the bass", "take the bass off mute", "turn solo off on the drums",
+    // "record enable the vocal", "stop monitoring the vocal"
+    const SWITCHES = [
+      ['arm', /\b(?:(?:dis|un)?arm(?:ing)?|rec(?:ord)? ?(?:arm|enable|disable))\b/, 'armTrack', ['Arm', 'Disarm'], ['Armed', 'Disarmed']],
+      ['mute', /\b(?:un ?)?mut(?:e|ing)\b/, 'muteTrack', ['Mute', 'Unmute'], ['Muted', 'Unmuted']],
+      ['solo', /\b(?:un ?)?solo(?:ing)?\b/, 'soloTrack', ['Solo', 'Unsolo'], ['Soloed', 'Unsoloed']],
+      ['monitor', /\bmonitor(?:ing)?\b/, 'toggleMonitoring', ['Enable monitoring on', 'Disable monitoring on'], ['Enabled monitoring on', 'Disabled monitoring on']]
+    ];
+    const found = SWITCHES.find(([, pattern]) => pattern.test(text));
+    if (found) {
+      const [kind, , type, labels, done] = found;
+      // "mute the delay on the vocal": the plugin, not the whole track; the server explains.
+      const fx = (text.match(/\b(?:reverb|verb|delay|echo|eq|equali[sz]er|compressor|compression|limiter|de-?esser|plug-?in|fx|effects?)\b/) || [])[0];
+      if (fx && !getTracks().some((tr) => new RegExp(`\\b${fx}\\b`).test(normalizeText(tr.name)))) return { kind: 'fallback' };
 
-    if (/\barm\b/.test(text) && !/\bdisarm\b/.test(text)) {
+      const said = normalizeText(transcript);
+      const wanted = /\brec(?:ord)? ?disable\b/.test(said) ? 'off' : switchWanted(transcript, kind);
+      if (wanted === 'both') return { kind: 'fallback' }; // the server asks which
+      const off = wanted === 'off' ? 1 : 0;
       return routeTrackControl(text, {
-        pattern: /\barm\b/,
-        actionType: 'armTrack',
-        labelBuilder: (track) => `Arm "${track.name}"`,
-        successBuilder: (track) => `Armed "${track.name}".`
-      });
-    }
-
-    if (/\b(unmute)\b/.test(text)) {
-      return routeTrackControl(text, {
-        pattern: /\bunmute\b/,
-        actionType: 'muteTrack',
-        argsBuilder: (track) => ({ trackId: track.id, enabled: false }),
-        labelBuilder: (track) => `Unmute "${track.name}"`,
-        successBuilder: (track) => `Unmuted "${track.name}".`
-      });
-    }
-
-    if (/\bmute\b/.test(text) && !/\bunmute\b/.test(text)) {
-      return routeTrackControl(text, {
-        pattern: /\bmute\b/,
-        actionType: 'muteTrack',
-        argsBuilder: (track) => ({ trackId: track.id, enabled: true }),
-        labelBuilder: (track) => `Mute "${track.name}"`,
-        successBuilder: (track) => `Muted "${track.name}".`
-      });
-    }
-
-    if (/\bunsolo\b/.test(text)) {
-      return routeTrackControl(text, {
-        pattern: /\bunsolo\b/,
-        actionType: 'soloTrack',
-        argsBuilder: (track) => ({ trackId: track.id, enabled: false }),
-        labelBuilder: (track) => `Unsolo "${track.name}"`,
-        successBuilder: (track) => `Unsoloed "${track.name}".`
-      });
-    }
-
-    if (/\bsolo\b/.test(text) && !/\bunsolo\b/.test(text)) {
-      return routeTrackControl(text, {
-        pattern: /\bsolo\b/,
-        actionType: 'soloTrack',
-        argsBuilder: (track) => ({ trackId: track.id, enabled: true }),
-        labelBuilder: (track) => `Solo "${track.name}"`,
-        successBuilder: (track) => `Soloed "${track.name}".`
-      });
-    }
-
-    if (/\bmonitor(?:ing)?\b/.test(text)) {
-      // "turn off monitoring on the lead vocal": the "on" there belongs to "on the
-      // lead vocal", so off/disable/stop always wins (the same rule as typed chat).
-      const enable = !/\b(off|disable|stop)\b/.test(text);
-      return routeTrackControl(text, {
-        pattern: /\b(?:turn|set)?\s*monitor(?:ing)?(?:\s*(on|off))?\b/,
-        actionType: 'toggleMonitoring',
-        argsBuilder: (track) => ({ trackId: track.id, enabled: enable }),
-        labelBuilder: (track) => `${enable ? 'Enable' : 'Disable'} monitoring on "${track.name}"`,
-        successBuilder: (track) => `${enable ? 'Enabled' : 'Disabled'} monitoring on "${track.name}".`
+        targetExtractor: (mapped) => switchTarget(mapped.replace(/\brec(?:ord)? ?disable\b/, ' '), kind),
+        actionType: kind === 'arm' && off ? 'disarmTrack' : type,
+        argsBuilder: (track) => pin(track, kind === 'arm' ? {} : { enabled: !off }),
+        labelBuilder: (track) => `${labels[off]} "${track.name}"`,
+        successBuilder: (track) => `${done[off]} "${track.name}".`
       });
     }
 
@@ -661,7 +752,7 @@ window.SessionPilot.VoiceRouter = (() => {
         const pct = Math.round(volume * 100);
         return {
           kind: 'execute',
-          pending: makePendingAction('setTrackVolume', { trackId: sel.id, volume }, `Set "${sel.name}" volume to ${pct}%`),
+          pending: makePendingAction('setTrackVolume', pin(sel, { volume }), `Set "${sel.name}" volume to ${pct}%`),
           successMessage: `Set "${sel.name}" volume to ${pct}%.`
         };
       }
@@ -697,7 +788,7 @@ window.SessionPilot.VoiceRouter = (() => {
         const panLabel = pan === 0 ? 'center' : pan < 0 ? `${Math.round(Math.abs(pan) * 100)}% left` : `${Math.round(pan * 100)}% right`;
         return {
           kind: 'execute',
-          pending: makePendingAction('setTrackPan', { trackId: sel.id, pan }, `Pan "${sel.name}" ${panLabel}`),
+          pending: makePendingAction('setTrackPan', pin(sel, { pan }), `Pan "${sel.name}" ${panLabel}`),
           successMessage: `Panned "${sel.name}" ${panLabel}.`
         };
       }
@@ -731,10 +822,7 @@ window.SessionPilot.VoiceRouter = (() => {
 
       return {
         kind: 'execute',
-        pending: makePendingAction('renameTrack', {
-          trackId: resolvedTrack.id,
-          name: rename.name
-        }, `Rename "${resolvedTrack.name}" to "${rename.name}"`),
+        pending: makePendingAction('renameTrack', pin(resolvedTrack, { name: rename.name }), `Rename "${resolvedTrack.name}" to "${rename.name}"`),
         successMessage: `Renamed "${resolvedTrack.name}" to "${rename.name}".`
       };
     }
@@ -912,6 +1000,7 @@ window.SessionPilot.VoiceRouter = (() => {
     isNoiseTranscript,
     resolveTrackReference,
     isQuestion,
+    switchWanted,
     route
   };
 })();

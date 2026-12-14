@@ -18,6 +18,27 @@ window.SessionPilot.API = (() => {
     return res.json();
   }
 
+  // A click on a track selects it in REAPER. What is asked for right after it ("Arm
+  // Selected", "mute it") waits until REAPER has done so, or it would change the track
+  // that was selected before. Stopping never waits.
+  let selecting = Promise.resolve();
+  const NEVER_WAITS = new Set(['stop', 'pause']);
+
+  async function executeAction(payload) {
+    if (payload && payload.actionType === 'selectTrack') {
+      const sent = selecting.then(() => request('POST', '/api/actions/execute', payload));
+      selecting = sent.catch(() => null);
+      return sent;
+    }
+    if (!(payload && NEVER_WAITS.has(payload.actionType))) await selecting;
+    return request('POST', '/api/actions/execute', payload);
+  }
+
+  async function sendChat(message, metadata = {}) {
+    await selecting;
+    return request('POST', '/api/chat', { message, ...metadata });
+  }
+
   return {
     // Session & project data
     getSession:          () => request('GET', '/api/session'),
@@ -37,10 +58,10 @@ window.SessionPilot.API = (() => {
     setAssistantMode: (mode) => request('POST', '/api/assistant-mode', { mode }),
 
     // Chat
-    sendChat: (message, metadata = {}) => request('POST', '/api/chat', { message, ...metadata }),
+    sendChat,
 
     // Actions
-    executeAction: (payload) => request('POST', '/api/actions/execute', payload),
+    executeAction,
     previewAction: (workflow, args) => request('POST', '/api/actions/preview', { workflow, args }),
 
     // Session Templates

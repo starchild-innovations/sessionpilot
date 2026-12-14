@@ -4,6 +4,8 @@
 const sessionMemory = require('../services/sessionMemory');
 
 const SESSION_COOKIE_NAME = 'sessionpilot.sid';
+// Reading a much longer message would hold up every other request.
+const MAX_MESSAGE_LENGTH = 4000;
 
 function parseCookies(headerValue) {
   return String(headerValue || '')
@@ -41,13 +43,17 @@ module.exports = function createChatRoutes(bridge) {
   // POST /api/chat - process a user message through the AI orchestrator
   router.post('/api/chat', async (req, res) => {
     try {
-      const { message } = req.body;
+      const { message } = req.body || {};
       if (!message || typeof message !== 'string') {
         return res.status(400).json({ ok: false, error: 'Message is required and must be a string' });
+      }
+      if (message.length > MAX_MESSAGE_LENGTH) {
+        return res.status(400).json({ ok: false, error: `That message is too long. The limit is ${MAX_MESSAGE_LENGTH} characters.` });
       }
       const sessionId = getOrCreateSessionId(req, res);
       const result = await orchestrator.processMessage(bridge, message, {
         sessionId,
+        chain: req.body.chain,
         source: req.body && req.body.source ? req.body.source : 'text'
       });
       res.json({ ok: true, data: result });

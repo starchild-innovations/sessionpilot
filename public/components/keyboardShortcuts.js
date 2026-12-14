@@ -24,15 +24,21 @@ window.SessionPilot.KeyboardShortcuts = (() => {
     return (session && session.transportState) || 'stopped';
   }
 
+  const LABELS = { play: 'Play', pause: 'Pause', stop: 'Stop', record: 'Record', goToStart: 'Go to start', goToEnd: 'Go to end' };
+
   async function executeTransport(actionType) {
+    const refused = (result) => window.SessionPilot.ConnectionStatus.reportRefusal(LABELS[actionType] || actionType, result);
     try {
       const result = await API().executeAction({ actionType, args: {}, confirmed: true });
       if (result.ok !== false) {
         State().addActionLogEntry({ label: actionType, status: 'success', type: 'execution' });
         if (window.SessionPilot.WS) window.SessionPilot.WS.refresh();
+      } else {
+        refused(result);
       }
     } catch (e) {
       console.error('Keyboard shortcut failed:', e);
+      refused(null);
     }
   }
 

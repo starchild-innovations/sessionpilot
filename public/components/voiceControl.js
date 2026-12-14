@@ -12,6 +12,10 @@ window.SessionPilot.VoiceControl = (() => {
   let desiredListening = false;
   let lastSpokenMessageKey = null;
   let restartTimer = null;
+  let voiceQueue = Promise.resolve();
+  // Play, stop and moving the cursor say nothing about a proposal on screen, so they
+  // leave it there, as they do when typed.
+  const TRANSPORT_ACTIONS = new Set(['play', 'stop', 'pause', 'record', 'goToStart', 'goToEnd', 'goToPosition', 'goToMarker']);
 
   function getVoiceState() {
     return State().get('voice') || {};
@@ -221,10 +225,36 @@ window.SessionPilot.VoiceControl = (() => {
     window.speechSynthesis.speak(utterance);
   }
 
-  async function handleTranscript(finalTranscript) {
+  // "Mute the drums", "unmute the drums" said quickly: in the order they were said. Only
+  // "stop" while the transport is rolling goes ahead of what is still being carried out.
+  function handleTranscript(finalTranscript) {
     const transcript = (finalTranscript || '').trim();
-    if (!transcript) return;
+    if (!transcript) return Promise.resolve();
 
+    const inTurn = () => {
+      voiceQueue = voiceQueue.then(() => carryOut(transcript)).catch((error) => {
+        console.error('Voice command failed:', error);
+        State().addChatMessage('assistant', 'I could not complete that command.');
+      });
+      return voiceQueue;
+    };
+    return Chat().isStop(transcript) ? stopNow(transcript, inTurn) : inTurn();
+  }
+
+  async function stopNow(transcript, inTurn) {
+    if (!(await PendingActions().transportRolling())) return inTurn();
+    setVoiceState({ transcript, error: '' });
+    try {
+      await PendingActions().stopTransport('Voice command');
+    } catch (error) {
+      console.error('Spoken stop failed:', error);
+      State().addChatMessage('assistant', 'I could not stop the transport. Check that the server is running.');
+    }
+    setVoiceState({ transcript: '' });
+    return null;
+  }
+
+  async function carryOut(transcript) {
     setVoiceState({ transcript, error: '' });
 
     if (await handlePendingVoiceCommand(transcript)) {
@@ -240,8 +270,9 @@ window.SessionPilot.VoiceControl = (() => {
     const parts = Chat().splitChainedCommands(transcript);
 
     if (parts.length > 1) {
+      const chain = []; // the steps that have run, for "… then arm it"
       for (let i = 0; i < parts.length; i += 1) {
-        const ran = await handleSpokenCommand(parts[i], { waitForServer: true });
+        const ran = await handleSpokenCommand(parts[i], { waitForServer: true, chain });
         if (!ran) {
           const rest = parts.slice(i + 1);
           if (rest.length > 0) {
@@ -267,7 +298,8 @@ window.SessionPilot.VoiceControl = (() => {
    * unless options.waitForServer is set.)
    */
   async function handleSpokenCommand(transcript, options = {}) {
-    const routed = await VoiceRouter().route(transcript);
+    const chain = options.chain || [];
+    const routed = await VoiceRouter().route(transcript, { chain });
     if (routed.kind === 'ignore') {
       return false;
     }
@@ -284,9 +316,12 @@ window.SessionPilot.VoiceControl = (() => {
         try {
           const result = await PendingActions().execute(routed.pending, {
             label: (routed.pending.context && (routed.pending.context.workflow || routed.pending.context.actionType)) || 'Voice command',
-            successMessage: routed.successMessage
+            successMessage: routed.successMessage,
+            keepWaiting: TRANSPORT_ACTIONS.has(routed.pending.context && routed.pending.context.actionType)
           });
-          return Boolean(result && result.ok !== false);
+          const ran = Boolean(result && result.ok !== false);
+          if (ran) chain.push(...Chat().planSteps(routed.pending));
+          return ran;
         } catch (error) {
           console.error('Routed voice command failed:', error);
           State().addChatMessage('assistant', 'I could not complete that command.');
@@ -303,6 +338,7 @@ window.SessionPilot.VoiceControl = (() => {
 
     const sending = Chat().sendMessage(transcript, {
       source: 'voice',
+      chain: chain.slice(),
       // A spoken question never runs an action without a click.
       autoExecuteSafeActions: !routed.question
     });
@@ -316,7 +352,9 @@ window.SessionPilot.VoiceControl = (() => {
 
     try {
       const response = await sending;
-      return Boolean(response && response.clientExecuted);
+      const ran = Boolean(response && response.clientExecuted);
+      if (ran) chain.push(...(response.stepsRun || []));
+      return ran;
     } catch (error) {
       console.error('Voice command failed:', error);
       return false;

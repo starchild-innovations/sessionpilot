@@ -740,9 +740,14 @@ test('typed commands act on the track that was named, not the selected one', asy
 
   got = await first('turn off monitoring on the adlibs');
   assert.strictEqual(got.a.type, 'toggleMonitoring');
-  assert.deepStrictEqual(got.a.args, { trackIndex: index('Adlibs'), enabled: false });
+  assert.strictEqual(got.a.args.trackIndex, index('Adlibs'));
+  assert.strictEqual(got.a.args.enabled, false);
+  // The step says which track it was shown for, so the action route can check it.
+  assert.ok(got.a.args.trackId);
+  assert.deepStrictEqual(got.a.args.expect, { trackName: 'Adlibs', unique: true });
   got = await first('turn on monitoring');
-  assert.deepStrictEqual(got.a.args, { trackIndex: index('Lead Vocal'), enabled: true });
+  assert.strictEqual(got.a.args.trackIndex, index('Lead Vocal'));
+  assert.strictEqual(got.a.args.enabled, true);
 
   // A level change for a track that exists is not a request for a new vocal stack.
   got = await first('make the adlibs quieter');
@@ -753,7 +758,8 @@ test('typed commands act on the track that was named, not the selected one', asy
   assert.strictEqual(got.r.context.workflow, 'setupLeadDoubleAdlib');
 
   got = await first('pan the adlibs 30 percent right');
-  assert.deepStrictEqual(got.a.args, { trackIndex: index('Adlibs'), pan: 0.3 });
+  assert.strictEqual(got.a.args.trackIndex, index('Adlibs'));
+  assert.strictEqual(got.a.args.pan, 0.3);
 
   // One track's pan is not a rough mix; the whole-mix phrases still are.
   got = await first('pan the double l left');

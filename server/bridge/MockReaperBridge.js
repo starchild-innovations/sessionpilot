@@ -808,11 +808,17 @@ class MockReaperBridge extends ReaperBridge {
   // Loop / Time Selection
   // ---------------------------------------------------------------------------
 
-  async setLoopPoints({ start, end: loopEnd, enabled }) {
+  // Seconds, or bars in 4/4 at the session's tempo, as the REAPER script takes them.
+  _secondsOrBar(seconds, bar) {
+    if (seconds !== undefined && seconds !== null) return seconds;
+    return Number.isFinite(bar) ? (bar - 1) * (4 * 60 / (this._bpm || 120)) : seconds;
+  }
+
+  async setLoopPoints({ start, end: loopEnd, startBar, endBar, enabled = true }) {
     await this._simulateLatency();
 
-    this._loopStart = start;
-    this._loopEnd = loopEnd;
+    this._loopStart = this._secondsOrBar(start, startBar);
+    this._loopEnd = this._secondsOrBar(loopEnd, endBar);
     this._loopEnabled = enabled;
 
     return this._result(
@@ -824,11 +830,11 @@ class MockReaperBridge extends ReaperBridge {
     );
   }
 
-  async setTimeSelection({ start, end: selEnd }) {
+  async setTimeSelection({ start, end: selEnd, startBar, endBar }) {
     await this._simulateLatency();
 
-    this._timeSelStart = start;
-    this._timeSelEnd = selEnd;
+    this._timeSelStart = this._secondsOrBar(start, startBar);
+    this._timeSelEnd = this._secondsOrBar(selEnd, endBar);
 
     return this._result(
       true,

@@ -23,6 +23,7 @@ window.SessionPilot.QuickActions = (() => {
       label: 'Arm Selected',
       actionType: 'armTrack',
       args: { target: 'selected' },
+      doneWords: 'is armed for recording',
       needsConfirm: false,
       icon: '\u{1F534}'
     },
@@ -30,6 +31,7 @@ window.SessionPilot.QuickActions = (() => {
       label: 'Monitor On',
       actionType: 'toggleMonitoring',
       args: { target: 'selected', enabled: true },
+      doneWords: 'has input monitoring on',
       needsConfirm: false,
       icon: '\u{1F50A}'
     },
@@ -37,6 +39,7 @@ window.SessionPilot.QuickActions = (() => {
       label: 'Monitor Off',
       actionType: 'toggleMonitoring',
       args: { target: 'selected', enabled: false },
+      doneWords: 'has input monitoring off',
       needsConfirm: false,
       icon: '\u{1F507}'
     },
@@ -248,18 +251,31 @@ window.SessionPilot.QuickActions = (() => {
       return;
     }
 
+    // "Selected" is the track the panel shows now, not the one REAPER had a moment ago.
+    let args = action.args;
+    const track = args && args.target === 'selected' ? State().get('selectedTrack') : null;
+    if (args && args.target === 'selected') {
+      if (!track || !track.id) {
+        State().addChatMessage('assistant', `**${action.label}**: select a track first.`);
+        return;
+      }
+      const { target, ...rest } = args;
+      args = { ...rest, trackId: track.id, expect: { trackName: track.name || '' } };
+    }
+
     // Direct execution for safe actions
     btn.disabled = true;
     btn.textContent = '...';
 
     try {
       const payload = action.actionType
-        ? { actionType: action.actionType, args: action.args, confirmed: true }
+        ? { actionType: action.actionType, args, confirmed: true }
         : { workflow: action.workflow, args: action.args, confirmed: true };
       const result = await API().executeAction(payload);
 
       if (result.ok !== false) {
-        const summary = (result.data && result.data.summary) || result.summary || 'Done.';
+        const summary = (result.data && result.data.summary) || result.summary
+          || (track && action.doneWords && `"${track.name || 'The selected track'}" ${action.doneWords}.`) || 'Done.';
         State().addChatMessage('assistant', `**${action.label}** -- ${summary}`);
         State().addActionLogEntry({
           label: action.label,
