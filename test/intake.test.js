@@ -70,6 +70,17 @@ test('a command as the first message still runs and skips the questions', async 
   assert.match(second.message, /I'm your session engineer/);
 });
 
+test('"what should I do next?" as the first message is answered, not taken as the goal', async () => {
+  const [first] = await talk('intake-advisor', ['what should I do next?']);
+  assert.doesNotMatch(first.message, /genre or vibe/);
+  assert.strictEqual(sessionMemory.getSnapshot('intake-advisor').intake.complete, true);
+});
+
+test('the goal is repeated back without a second full stop', async () => {
+  const [, second] = await talk('intake-punct', ['a new song!', 'hip-hop.']);
+  assert.strictEqual(second.message, "Got it — a new song. hip-hop session, noted. Let's make it happen — what do you need first?");
+});
+
 test('"what can you do" as the first message is answered, not taken as the goal', async () => {
   const [first] = await talk('intake-help', ['what can you do']);
   assert.match(first.message, /I'm your session engineer/);

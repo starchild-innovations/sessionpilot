@@ -388,6 +388,46 @@ test('"mark the verse at bar 9" plans bar 9', async () => {
   assert.doesNotMatch(labels, /undefined|NaN/);
 });
 
+test('the marker reply says what was added, not "markers and regions for 1 sections"', async () => {
+  const ai = require('../server/services/aiOrchestrator');
+  const workflows = require('../server/services/workflowService');
+  const one = await ai.processMessage(bridge, 'mark the verse at bar 9');
+  assert.strictEqual(one.message, 'Add a marker "verse" at bar 9.');
+  const done = await workflows.executeWorkflow(bridge, 'markSongStructure', one.context.args);
+  assert.strictEqual(done.data.summary, 'Added a marker "verse" at bar 9.');
+  const two = await workflows.executeWorkflow(bridge, 'markSongStructure', { sections: [{ name: 'verse', startBar: 9 }, { name: 'chorus', startBar: 25 }] });
+  assert.strictEqual(two.data.summary, 'Added 2 markers and 1 region.');
+  // A marker REAPER refuses is reported, not counted.
+  const refusing = freshBridge();
+  refusing.insertMarker = async () => ({ ok: false, error: 'no project' });
+  const failed = await workflows.executeWorkflow(refusing, 'markSongStructure', one.context.args);
+  assert.strictEqual(failed.data.summary, 'Added 0 markers. 1 step failed.');
+});
+
+test('a port that is already in use stops the server with a plain message', async () => {
+  const net = require('node:net');
+  const { spawn } = require('node:child_process');
+  const busy = net.createServer();
+  await new Promise((resolve) => busy.listen(0, '127.0.0.1', resolve));
+  const port = busy.address().port;
+  try {
+    const child = spawn(process.execPath, [path.join(__dirname, '../server/index.js')], {
+      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', USE_REAL_BRIDGE: '0', ANTHROPIC_API_KEY: '' },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    const code = await new Promise((resolve) => {
+      const timer = setTimeout(() => { child.kill(); resolve('still running'); }, 20000);
+      child.on('exit', (c) => { clearTimeout(timer); resolve(c); });
+    });
+    assert.strictEqual(code, 1);
+    assert.match(err, new RegExp(`Port ${port} is already in use`));
+  } finally {
+    await new Promise((resolve) => busy.close(resolve));
+  }
+});
+
 test('a punch loop sends bars as bars, never as seconds', async () => {
   const JsonQueue = require('../server/bridge/JsonQueueReaperBridge');
   const queue = new JsonQueue({ commandDir: path.join(tmp, 'c'), resultDir: path.join(tmp, 'r'), stateFile: path.join(tmp, 's.json') });

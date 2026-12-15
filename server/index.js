@@ -71,7 +71,17 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 // Only this computer by default; set HOST=0.0.0.0 to allow other machines.
 const HOST = process.env.HOST || '127.0.0.1';
+const onListenError = (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use. Close the program using it, or set another port in .env (for example PORT=3001), then start SessionPilot again.`);
+  } else {
+    console.error(`SessionPilot could not start on ${HOST}:${PORT}: ${err && err.message}`);
+  }
+  process.exit(1);
+};
+server.once('error', onListenError);
 server.listen(PORT, HOST, () => {
+  server.off('error', onListenError);
   console.log(`SessionPilot for REAPER running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   console.log(`Bridge: ${bridge.constructor.name}`);
   if (bridge instanceof JsonQueueReaperBridge) {

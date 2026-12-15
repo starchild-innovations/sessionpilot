@@ -336,7 +336,7 @@ module.exports = {
       // A bare "hello" as the first message is not a command: it starts the two
       // questions instead of skipping them.
       const openingGreeting = aiOrchestrator.isBareGreeting(message) && !(currentIntake && currentIntake.started);
-      const isCommand = Boolean(matchedIntent && matchedIntent.intent !== 'session_advisor' && !openingGreeting);
+      const isCommand = Boolean(matchedIntent && !openingGreeting);
       const intakeResult = intakeService.handleIntakeMessage(message, currentIntake, isCommand, { greeting: openingGreeting });
       sessionMemory.updateIntake(sessionId, intakeResult.newIntakeState);
 

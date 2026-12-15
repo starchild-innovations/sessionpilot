@@ -585,7 +585,9 @@ async function targetTrack(bridge, message, options = {}) {
     const group = options.placeIsFine ? null : notOneTrack(names);
     if (group) return { ok: true, data: null, unknown: group, group };
   }
-  return subjectTrack(bridge);
+  // No track named: the selected one (or, in a chain, the one the step before used).
+  const subject = await subjectTrack(bridge);
+  return subject && subject.ok && subject.data ? { ...subject, fromSelection: true } : subject;
 }
 
 // "mute the delay on the vocal": the plugin was meant, not the whole track.
@@ -593,6 +595,22 @@ function pluginOnly(message, trackName, verb) {
   const fx = (String(message || '').match(/\b(?:reverb|verb|delay|echo|eq|equali[sz]er|compressor|compression|limiter|de-?esser|plug-?in|fx|effects?)\b/i) || [])[0];
   if (!fx || new RegExp(`\\b${fx}\\b`, 'i').test(trackName)) return null;
   return `That would ${verb} all of "${trackName}", not only the ${fx.toLowerCase()}, so nothing was changed. Say "bypass the ${fx.toLowerCase()} on ${trackName}" for the plugin, or "${verb} ${trackName}" for the whole track.`;
+}
+
+// "solo off" or "unmute" with no track named, while the selected track is not soloed or
+// muted: say which tracks are, instead of changing nothing and reporting it as done.
+// Not inside a chain, where an earlier step may change it first.
+async function notSwitchedOn(bridge, selected, field, word, undo) {
+  if (!selected.fromSelection || typeof bridge.getSubjectTrack === 'function') return null;
+  const track = selected.data;
+  if (!track || track.planned || track[field] !== false) return null;
+  const list = await bridge.listTracks();
+  const on = ((list && Array.isArray(list.data) && list.data) || []).filter((tr) => tr[field] === true);
+  const name = track.name || 'Track ' + (track.index + 1);
+  if (!on.length) return `Nothing is ${word}, so nothing was changed.`;
+  const names = on.map((tr) => `"${tr.name}"`);
+  const which = names.length === 1 ? `${names[0]} is` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are`;
+  return `"${name}" isn't ${word}; ${which}. Nothing was changed. Say "${undo} ${on[0].name}" to change it.`;
 }
 
 // "unmute … mute …" in one breath, about one track.
@@ -1488,6 +1506,8 @@ async function handleDirectAction(bridge, matched, message) {
       const enabled = wanted === 'on';
       const plugin = pluginOnly(message, trackName, enabled ? 'mute' : 'unmute');
       if (plugin) return buildResponse(plugin, [], 'advice', baseContext);
+      const notOn = !enabled && await notSwitchedOn(bridge, selected, 'isMuted', 'muted', 'unmute');
+      if (notOn) return buildResponse(notOn, [], 'advice', baseContext);
       return buildResponse(
         `I'll ${enabled ? 'mute' : 'unmute'} "${trackName}".`,
         [{
@@ -1513,6 +1533,8 @@ async function handleDirectAction(bridge, matched, message) {
       const enabled = wanted === 'on';
       const plugin = pluginOnly(message, trackName, enabled ? 'solo' : 'unsolo');
       if (plugin) return buildResponse(plugin, [], 'advice', baseContext);
+      const notOn = !enabled && await notSwitchedOn(bridge, selected, 'isSolo', 'soloed', 'unsolo');
+      if (notOn) return buildResponse(notOn, [], 'advice', baseContext);
       return buildResponse(
         `I'll ${enabled ? 'solo' : 'unsolo'} "${trackName}".`,
         [{

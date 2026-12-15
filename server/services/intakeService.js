@@ -96,8 +96,9 @@ function handleIntakeMessage(message, intake, isCommandMessage, options = {}) {
 
   if (!nextQuestion) {
     // All questions answered — wrap up intake
-    const goalAck = answers.goal ? `Got it — ${answers.goal}.` : 'Got it.';
-    const genreAck = answers.genre ? ` ${answers.genre} session, noted.` : '';
+    const plain = (text) => text.replace(/[\s.!?,;:]+$/, '');
+    const goalAck = answers.goal && plain(answers.goal) ? `Got it — ${plain(answers.goal)}.` : 'Got it.';
+    const genreAck = answers.genre && plain(answers.genre) ? ` ${plain(answers.genre)} session, noted.` : '';
     return {
       message: `${goalAck}${genreAck} Let's make it happen — what do you need first?`,
       newIntakeState: { started: true, complete: true, answers, currentQuestion: null }

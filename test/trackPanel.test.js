@@ -82,6 +82,18 @@ test('an update that changes nothing on the panel leaves it alone', async () => 
   assert.match(panel(), />Muted</);
 });
 
+test('until the server says what is connected, the header says "Connecting…", not "REAPER Connected"', () => {
+  // eslint-disable-next-line no-eval
+  eval(fs.readFileSync(path.join(__dirname, '../public/components/connectionStatus.js'), 'utf8'));
+  const show = (connection) => { window.SessionPilot.ConnectionStatus.renderConnection(connection); return element('connection-status').innerHTML; };
+  assert.match(show({ connected: true, bridgeType: 'connecting' }), /Connecting…/);
+  assert.doesNotMatch(show({ connected: true, bridgeType: 'connecting' }), /REAPER Connected|bridge-type/);
+  assert.match(show({ connected: true, bridgeType: 'mock' }), /Simulated session \(no REAPER\)/);
+  assert.match(show({ connected: true, bridgeType: 'json_queue' }), /REAPER Connected/);
+  const ws = fs.readFileSync(path.join(__dirname, '../public/modules/websocket.js'), 'utf8');
+  assert.match(ws, /State\(\)\.set\('connection', \{ connected: true, bridgeType: 'connecting' \}\)/);
+});
+
 test('a project name is shown as text, never as markup', () => {
   // eslint-disable-next-line no-eval
   eval(fs.readFileSync(path.join(__dirname, '../public/components/connectionStatus.js'), 'utf8'));

@@ -717,6 +717,13 @@ window.SessionPilot.VoiceRouter = (() => {
       const wanted = /\brec(?:ord)? ?disable\b/.test(said) ? 'off' : switchWanted(transcript, kind);
       if (wanted === 'both') return { kind: 'fallback' }; // the server asks which
       const off = wanted === 'off' ? 1 : 0;
+      // "solo off" with no track named while the selected track isn't soloed: the
+      // server says which tracks are, instead of this reporting a change that changed nothing.
+      const field = { mute: 'isMuted', solo: 'isSolo' }[kind];
+      const named = switchTarget(normalizeText(spokenTrackNumbers(text)), kind).replace(/\b(?:the|please|now|just|again|for me|track|it)\b/g, ' ').trim();
+      // Read without getSelectedTrack(), which would mark the selection as used.
+      const current = off && field && !named ? State().get('selectedTrack') : null;
+      if (current && current[field] === false) return { kind: 'fallback' };
       return routeTrackControl(text, {
         targetExtractor: (mapped) => switchTarget(mapped.replace(/\brec(?:ord)? ?disable\b/, ' '), kind),
         actionType: kind === 'arm' && off ? 'disarmTrack' : type,

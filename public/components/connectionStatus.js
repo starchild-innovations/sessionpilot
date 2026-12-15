@@ -12,8 +12,9 @@ window.SessionPilot.ConnectionStatus = (() => {
     const statusClass = connected ? 'connected' : 'disconnected';
     // The mock bridge is a simulated session, not REAPER: say so plainly.
     const simulated = connected && connection.bridgeType === 'mock';
-    const statusText = simulated ? 'Simulated session (no REAPER)' : connected ? 'REAPER Connected' : 'REAPER not connected';
-    const bridgeType = connected && !simulated && connection.bridgeType
+    const waiting = connected && connection.bridgeType === 'connecting';
+    const statusText = waiting ? 'Connecting…' : simulated ? 'Simulated session (no REAPER)' : connected ? 'REAPER Connected' : 'REAPER not connected';
+    const bridgeType = connected && !simulated && !waiting && connection.bridgeType
       ? `<span class="bridge-type">(${escapeHtml(connection.bridgeType)})</span>`
       : '';
 

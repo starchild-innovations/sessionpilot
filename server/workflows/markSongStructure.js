@@ -32,6 +32,30 @@ function barToTime(bar, bpm) {
   return (bar - 1) * (4 * 60 / bpm);
 }
 
+function previewSummary(sections) {
+  const where = sections.map((s) => `"${s.name}" at bar ${s.startBar}`).join(', ');
+  if (sections.length === 1) return `Add a marker ${where}.`;
+  return `Add ${sections.length} markers (${where}) and a region from each one to the next.`;
+}
+
+// What was added, from what ran: a single marker by name, otherwise the counts.
+function doneSummary(executed) {
+  const ok = executed.filter((a) => !a.note);
+  const markers = ok.filter((a) => a.action === 'insertMarker');
+  const regions = ok.filter((a) => a.action === 'createRegion').length;
+  const failed = executed.length - ok.length;
+  let text = markers.length === 1 && !regions
+    ? `Added a marker "${markers[0].name}" at bar ${markers[0].bar}.`
+    : `Added ${markers.length} marker${markers.length === 1 ? '' : 's'}${regions ? ` and ${regions} region${regions === 1 ? '' : 's'}` : ''}.`;
+  if (failed) text += ` ${failed} step${failed === 1 ? '' : 's'} failed.`;
+  return text;
+}
+
+// A bridge reports a refusal as { ok: false }, without throwing.
+function refused(result) {
+  return result && result.ok === false ? 'Failed: ' + (result.error || 'refused') : null;
+}
+
 module.exports = {
   name: 'markSongStructure',
   description: 'Drop markers and regions for song sections from a description.',
@@ -71,7 +95,7 @@ module.exports = {
 
     return {
       workflow: 'markSongStructure',
-      summary: `Mark song structure with markers and regions for ${sections.length} sections.`,
+      summary: previewSummary(sections),
       requiresConfirmation: false,
       proposedActions,
       checklist: sections.map(s => `Mark "${s.name}" at bar ${s.startBar}`),
@@ -103,8 +127,8 @@ module.exports = {
 
       // Insert marker
       try {
-        await bridge.insertMarker({ name: section.name, position: startTime });
-        executedActions.push({ action: 'insertMarker', name: section.name, bar: section.startBar, position: startTime });
+        const note = refused(await bridge.insertMarker({ name: section.name, position: startTime }));
+        executedActions.push({ action: 'insertMarker', name: section.name, bar: section.startBar, position: startTime, ...(note ? { note } : {}) });
       } catch (err) {
         executedActions.push({ action: 'insertMarker', name: section.name, bar: section.startBar, note: 'Failed: ' + err.message });
       }
@@ -113,8 +137,8 @@ module.exports = {
       if (nextSection) {
         const endTime = barToTime(nextSection.startBar, bpm);
         try {
-          await bridge.createRegion({ name: section.name, start: startTime, end: endTime, color });
-          executedActions.push({ action: 'createRegion', name: section.name, startBar: section.startBar, endBar: nextSection.startBar, color });
+          const note = refused(await bridge.createRegion({ name: section.name, start: startTime, end: endTime, color }));
+          executedActions.push({ action: 'createRegion', name: section.name, startBar: section.startBar, endBar: nextSection.startBar, color, ...(note ? { note } : {}) });
         } catch (err) {
           executedActions.push({ action: 'createRegion', name: section.name, note: 'Failed: ' + err.message });
         }
@@ -123,7 +147,7 @@ module.exports = {
 
     return {
       workflow: 'markSongStructure',
-      summary: `Mark song structure with markers and regions for ${sections.length} sections.`,
+      summary: doneSummary(executedActions),
       requiresConfirmation: false,
       proposedActions: [],
       checklist: sections.map(s => `Mark "${s.name}" at bar ${s.startBar}`),

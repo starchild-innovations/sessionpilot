@@ -27,7 +27,8 @@ window.SessionPilot.WS = (() => {
       console.log('WebSocket connected');
       reconnectAttempts = 0;
       lastPong = Date.now();
-      State().set('connection', { connected: true, bridgeType: 'websocket' });
+      // The server's initial_state says whether REAPER or the simulated session is behind it.
+      State().set('connection', { connected: true, bridgeType: 'connecting' });
       State().set('wsStale', false);
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);

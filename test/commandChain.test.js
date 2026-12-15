@@ -487,6 +487,36 @@ test('typed "solo off", "take the bass off mute" and "stop monitoring" turn it o
   assert.strictEqual(store.pendingActions.actions[0].args.enabled, false);
 });
 
+test('"solo off" or "unmute" with no track named, when the selected track is not soloed or muted, changes nothing and says which is', async () => {
+  const bass = await named('Bass Synth');
+  await bridge.soloTrack({ trackId: bass.id, enabled: true });
+  await syncTracks();
+  await type('solo off');
+  assert.deepStrictEqual(executed, []);
+  assert.strictEqual((await named('Bass Synth')).isSolo, true);
+  assert.strictEqual(replies().at(-1), '"Lead Vocal" isn\'t soloed; "Bass Synth" is. Nothing was changed. Say "unsolo Bass Synth" to change it.');
+
+  await say('solo off');
+  assert.deepStrictEqual(executed, []);
+  assert.strictEqual((await named('Bass Synth')).isSolo, true);
+  assert.match(replies().at(-1), /"Lead Vocal" isn't soloed; "Bass Synth" is\./);
+
+  await type('unmute');
+  assert.strictEqual(replies().at(-1), 'Nothing is muted, so nothing was changed.');
+  await say('unmute it');
+  assert.deepStrictEqual(executed, []);
+  assert.strictEqual(replies().at(-1), 'Nothing is muted, so nothing was changed.');
+
+  // Named, or the selected track really is soloed: it runs as before.
+  await type('unsolo the bass');
+  assert.strictEqual((await named('Bass Synth')).isSolo, false);
+  const lead = await named('Lead Vocal');
+  await bridge.soloTrack({ trackId: lead.id, enabled: true });
+  await syncTracks();
+  await say('solo off');
+  assert.strictEqual((await named('Lead Vocal')).isSolo, false);
+});
+
 test('in a chain, "it" is the track of the step before, typed and spoken', async () => {
   await type('select the bass then mute it');
   assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.label), ['Select "Bass Synth"', 'Mute "Bass Synth"']);
