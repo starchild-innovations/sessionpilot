@@ -14,15 +14,35 @@ const workflowService = require('./workflowService');
 const { buildSessionContext } = require('./contextBuilder');
 const userProfile = require('./userProfile');
 
+// Keys whose values are file or folder locations on this computer, such as
+// projectPath, recordingPath, outputPath and outputFile.
+const PATH_KEY = /^(?:path|file|fileName|filename|dir|directory|folder|[a-z][A-Za-z]*(?:Path|File|Dir|Directory|Folder))$/;
+
+// A copy of a logged action with every file or folder location left out.
+function withoutPaths(value, depth = 0) {
+  if (depth > 8 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(v => withoutPaths(v, depth + 1));
+  const out = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (PATH_KEY.test(key)) continue;
+    out[key] = withoutPaths(v, depth + 1);
+  }
+  return out;
+}
+
 // What get_session_state sends to Claude. It keeps what the agent plans
-// with and leaves out what the README does not disclose: the project's
-// file path (it usually holds the OS user name) and the saved profile in
-// full (only the same short summary the other Claude calls get).
+// with and leaves out what the README does not disclose: file and folder
+// paths (the project's own, and any a recent action reported, such as a
+// render's output folder; they usually hold the OS user name) and the saved
+// profile in full (only the same short summary the other Claude calls get).
 function sessionStateForAgent(context) {
   const out = { ...(context || {}) };
   if (out.session && typeof out.session === 'object') {
     const { projectPath, ...session } = out.session;
     out.session = session;
+  }
+  if (Array.isArray(out.recentActions)) {
+    out.recentActions = out.recentActions.map(entry => withoutPaths(entry));
   }
   const summary = userProfile.summarize(out.userProfile);
   delete out.userProfile;

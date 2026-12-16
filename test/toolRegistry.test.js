@@ -85,6 +85,30 @@ test('get_session_state leaves out the project path and the full saved profile',
   assert.ok(context.session.projectPath && context.userProfile);
 });
 
+test('get_session_state leaves out paths that recent actions reported', async () => {
+  const MockReaperBridge = require('../server/bridge/MockReaperBridge');
+  const { buildSessionContext } = require('../server/services/contextBuilder');
+  const bridge = new MockReaperBridge();
+  const context = await buildSessionContext(bridge);
+  const render = await bridge.renderProject({ outputPath: 'C:\\Users\\someone\\Music\\Song' });
+  const stems = await bridge.renderStems({ outputPath: 'C:\\Users\\someone\\Music\\Stems' });
+  context.recentActions = [
+    { kind: 'execution', type: 'renderProject', result: render, ok: true },
+    { kind: 'execution', type: 'renderStems', result: stems, ok: true },
+    { kind: 'execution', type: 'setRecordPath', result: { ok: true, data: { recordingPath: '/Users/someone/Rec', trackName: 'Lead Vocal' } }, ok: true }
+  ];
+  assert.match(JSON.stringify(context.recentActions), /someone/, 'the mock reports the paths');
+
+  const out = sessionStateForAgent(context);
+  const json = JSON.stringify(out.recentActions);
+  assert.ok(!json.includes('someone'), json);
+  assert.strictEqual(out.recentActions.length, 3);
+  assert.strictEqual(out.recentActions[0].type, 'renderProject');
+  assert.match(json, /Lead Vocal/, 'other fields are kept');
+  // The input context is not changed.
+  assert.match(JSON.stringify(context.recentActions), /someone/);
+});
+
 test('the get_session_state tool runs the filter', async () => {
   const MockReaperBridge = require('../server/bridge/MockReaperBridge');
   const { byName } = buildTools();

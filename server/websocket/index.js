@@ -28,7 +28,9 @@ module.exports = function setupWebSocket(server, bridge) {
   // The page only ever sends tiny messages ("refresh", "ping"), so refuse big frames.
   const wss = new WebSocket.Server({ server, verifyClient: sameOrigin, maxPayload: 64 * 1024 });
   // A server-level error (for example a failed upgrade) must not stop the app.
+  // A busy port is reported once, in plain words, by server/index.js.
   wss.on('error', (err) => {
+    if (err && err.code === 'EADDRINUSE') return;
     console.error('WebSocket server error:', err && err.message);
   });
 
