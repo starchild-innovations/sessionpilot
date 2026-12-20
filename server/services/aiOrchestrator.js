@@ -681,11 +681,36 @@ function parseRename(message) {
   return { target: rest, name: '' };
 }
 
+// A sentence that opens by asking for a marker is about that marker, whatever words
+// its name holds: "add marker guitar solo" names a marker, it does not solo the guitar.
+// Only the opening words decide ("solo the guitar" and "mute the marker track" are
+// untouched). The voice router has the same rule (public/modules/voiceRouter.js).
+//   insert: "add marker X", "drop a marker called X", "marker here called X"
+//   goto:   "go to marker X"
+//   other:  "add a region called X", "rename marker 2 to X". The rules can't do these,
+//           and they are not track commands either.
+const MARKER_LEAD_IN = '^\\s*(?:(?:ok(?:ay)?|so|hey|and|now|alright|well|um+|uh+)\\b[\\s,.!-]*)*(?:please\\s+)?(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:just\\s+)?';
+const MARKER_MAKE = '(?:add|drop|place|put|insert|create|set|make)\\s+(?:me\\s+)?(?:(?:a|an|another|one\\s+more)\\s+)?(?:new\\s+)?';
+const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}marker\\b|marker\\s+(?:here\\s+)?(?:called|named)\\s)`, 'i');
+const MARKER_GOTO_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump)\\s*to\\s*marker\\s+\\S`, 'i');
+const MARKER_OTHER_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}region\\b|(?:rename|name|call)\\s+(?:(?:the|this|that|my|a)\\s+)?(?:last\\s+|next\\s+)?(?:marker|region)\\b(?!\\s+tracks?\\b))`, 'i');
+function markerLead(message) {
+  const text = String(message || '');
+  if (MARKER_INSERT_LEAD_RE.test(text)) return 'insert';
+  if (MARKER_GOTO_LEAD_RE.test(text)) return 'goto';
+  if (MARKER_OTHER_LEAD_RE.test(text)) return 'other';
+  return null;
+}
+
 function classifyIntent(message) {
   // "don't mute the bass", "do not arm it": a negative is never a command.
   if (/^\s*(?:please\s+)?(?:don'?t|dont|do\s+not|never)\b/i.test(String(message || ''))) return null;
   let workflowMatch = null;
   const question = isQuestion(message);
+  const lead = question ? null : markerLead(message);
+  if (lead === 'insert') return INTENT_PATTERNS.find((e) => e.intent === 'insert_marker');
+  if (lead === 'goto') return INTENT_PATTERNS.find((e) => e.intent === 'goto_marker');
+  if (lead === 'other') return null;
   for (const entry of INTENT_PATTERNS) {
     // A question gets advice only: skip every intent that would change the session.
     if (question && entry.actionType !== 'advice') continue;

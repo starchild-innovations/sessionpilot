@@ -307,3 +307,58 @@ test('in a chain, "it" is left to the server, which knows the step before', asyn
   assert.strictEqual((await VR.route('mute the drums', { chain })).pending.actions[0].args.trackId, 't3');
   assert.strictEqual((await VR.route('mute it')).pending.actions[0].args.trackId, 't1');
 });
+
+test('a spoken marker request names a marker, whatever track or command words the name holds', async () => {
+  const cases = [
+    ['add marker guitar solo', { name: 'guitar solo' }],
+    ['add marker Lead Vocal Solo', { name: 'Lead Vocal Solo' }],
+    ['Add a marker called mute the bass.', { name: 'mute the bass' }],
+    ['drop a marker called solo the lead vocal', { name: 'solo the lead vocal' }],
+    ['insert a marker named arm the lead vocal', { name: 'arm the lead vocal' }],
+    ['create a marker named record vocals', { name: 'record vocals' }],
+    ['place marker pan the bass left', { name: 'pan the bass left' }],
+    ['put a marker here called record', { name: 'record' }],
+    ['marker here called drums solo', { name: 'drums solo' }],
+    ['please add a marker play it back', { name: 'play it back' }],
+    ['can you add a marker called bass', { name: 'bass' }],
+    ['add a marker at bar 17 named solo the lead vocal', { name: 'solo the lead vocal', bar: 17 }],
+    ['drop a marker on bar 9', { name: 'Marker', bar: 9 }],
+    ['add a marker', { name: 'Marker' }],
+    ['add a bookmark called guitar solo', { name: 'guitar solo' }]
+  ];
+  for (const [said, args] of cases) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions.length, 1, said);
+    assert.strictEqual(r.pending.actions[0].type, 'insertMarker', said);
+    assert.deepStrictEqual(r.pending.actions[0].args, args, said);
+  }
+  assert.match((await VR.route('add a marker at bar 12 called Bridge')).successMessage, /Inserted marker "Bridge" at bar 12\./);
+
+  // Going to a marker or a section is not a track command either.
+  for (const [said, name] of [['go to marker lead vocal solo', 'lead vocal solo'], ['jump to marker mute the bass', 'mute the bass'],
+    ['go to the solo', 'solo'], ['go to solo 2', 'solo 2'], ['go to the chorus', 'chorus']]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions[0].type, 'goToMarker', said);
+    assert.strictEqual(r.pending.actions[0].args.name, name, said);
+  }
+
+  // A note, a region or a marker's new name: the server answers; no track is touched.
+  for (const said of ['mark this as mute the bass', 'add a note solo the lead vocal', 'add a region called mute the bass',
+    'add region drums solo', 'rename marker 2 to mute the bass', 'name the marker solo the lead vocal', 'call the region arm the lead vocal']) {
+    assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
+  }
+  const bookmark = await VR.route('bookmark mute the bass');
+  assert.strictEqual(bookmark.pending.actions[0].type, 'insertMarker');
+
+  // Track commands are untouched: only the opening words make a marker request.
+  for (const [said, type, id] of [['solo the bass', 'soloTrack', 't2'], ['mute the drums', 'muteTrack', 't3'], ['arm the lead vocal', 'armTrack', 't1'],
+    ['solo', 'soloTrack', 't1']]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.pending.actions[0].type, type, said);
+    assert.strictEqual(r.pending.actions[0].args.trackId, id, said);
+  }
+  assert.match((await VR.route('solo the guitar')).reply, /Which track do you mean/);
+  assert.match((await VR.route('mute the marker track')).reply, /don't see a track called "marker"/);
+});

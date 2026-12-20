@@ -112,30 +112,57 @@ module.exports = {
     const vocalNames = tracks.filter(t => isVocalTrack(t.name)).map(t => t.name);
     const instrumentNames = tracks.filter(t => isInstrumentTrack(t.name)).map(t => t.name);
 
+    // What really happened, so the reply says that and not just "organized".
+    const moved = [];     // { name, folder }
+    const notMoved = [];  // track names left where they were
+
     async function groupInto(folderName, color, names) {
       if (names.length === 0) return;
       await bridge.createFolderTrack({ name: folderName, color });
       for (const name of names) {
         const list = (await bridge.listTracks()).data || [];
+        // The REAPER script reports a folder parent as trackType "folder".
         const folder = list.find(t => t.name === folderName && t.trackType === 'folder');
         const track = list.find(t => t.name === name && t.trackType !== 'folder');
-        if (!folder || !track) continue;
+        // No folder to move into, or the track is itself a folder (it stays, with its children).
+        if (!folder || !track) {
+          if (name !== folderName) notMoved.push(name); // an earlier run's folder is not a track to move
+          continue;
+        }
         // Colour first (no reorder), then nest (reorders — do it last per track).
         await bridge.setTrackColor({ trackId: track.id, color });
-        await bridge.moveTrackToFolder({ trackId: track.id, folderId: folder.id });
+        const result = await bridge.moveTrackToFolder({ trackId: track.id, folderId: folder.id });
+        if (result && result.ok === false) notMoved.push(name);
+        else moved.push({ name, folder: folderName });
       }
     }
 
     await groupInto('Vocals', VOCAL_COLOR, vocalNames);
     await groupInto('Instruments', INSTRUMENT_COLOR, instrumentNames);
 
-    return {
+    const count = (folderName) => moved.filter(m => m.folder === folderName).length;
+    const tracksWord = (n) => `${n} track${n === 1 ? '' : 's'}`;
+    const parts = ['Vocals', 'Instruments'].filter(f => count(f) > 0).map(f => `${tracksWord(count(f))} into "${f}"`);
+    const left = notMoved.length
+      ? ` Left where ${notMoved.length === 1 ? 'it was' : 'they were'}: ${notMoved.map(n => `"${n}"`).join(', ')}.`
+      : '';
+    const result = {
       workflow: 'organizeSessionTracks',
-      summary: 'Organize session tracks into labeled, color-coded folders.',
+      summary: `Moved ${parts.join(' and ')} and color-coded them.${left}`,
       requiresConfirmation: true,
       proposedActions: [],
       checklist: null,
-      expectedOutcome: 'Tracks organized into vocal and instrument folders with consistent colors.'
+      expectedOutcome: 'Tracks organized into vocal and instrument folders with consistent colors.',
+      moved,
+      notMoved
     };
+    if (moved.length === 0) {
+      // Nothing went into a folder: say so instead of reporting success.
+      result.summary = tracks.length === 0
+        ? 'There are no tracks to organize.'
+        : 'No tracks were moved into folders.' + left;
+      result.notDone = result.summary;
+    }
+    return result;
   }
 };

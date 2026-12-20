@@ -652,6 +652,8 @@ class MockReaperBridge extends ReaperBridge {
       parentTrackId: null,
       fxNames: [],
       itemCount: 0,
+      // Like the REAPER script, which reports a folder parent as trackType "folder".
+      trackType: 'folder',
       volume: 1.0,
       pan: 0.0
     });
@@ -670,7 +672,21 @@ class MockReaperBridge extends ReaperBridge {
     const folder = this._findTrack(folderId);
     if (!folder) return this._trackNotFound(folderId);
 
+    if (track === folder) {
+      return this._result(false, null, [], ['Cannot move a folder into itself'], {
+        bridgeType: BRIDGE_TYPES.MOCK
+      });
+    }
+
     track.parentTrackId = folderId;
+    // Like the REAPER script: the track goes right after the folder's last member.
+    this._tracks.splice(this._tracks.indexOf(track), 1);
+    let at = this._tracks.indexOf(folder);
+    while (at + 1 < this._tracks.length && this._tracks[at + 1].parentTrackId === folderId) at += 1;
+    this._tracks.splice(at + 1, 0, track);
+    this._tracks.forEach((t, i) => {
+      t.index = i;
+    });
     return this._result(true, { trackId, folderId, trackName: track.name, folderName: folder.name }, [], [], {
       bridgeType: BRIDGE_TYPES.MOCK
     });

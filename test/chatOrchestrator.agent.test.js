@@ -802,6 +802,57 @@ test('typed commands act on the track that was named, not the selected one', asy
   assert.strictEqual(got.a.args.trackIndex, index('Adlibs'));
 });
 
+test('a typed marker request names a marker, whatever track or command words the name holds', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r75a');
+  const bridge = new MockBridge();
+  const say = (said) => orchestrator.processMessage(bridge, said, { sessionId: 's-r75a' });
+  const cases = [
+    ['add marker guitar solo', { name: 'guitar solo' }],
+    ['add marker Lead Vocal Solo', { name: 'Lead Vocal Solo' }],
+    ['insert marker drums solo', { name: 'drums solo' }],
+    ['add a marker called mute the bass', { name: 'mute the bass' }],
+    ['drop a marker called solo the lead vocal', { name: 'solo the lead vocal' }],
+    ['create a marker named record vocals', { name: 'record vocals' }],
+    ['set a marker called arm the lead', { name: 'arm the lead' }],
+    ['place marker pan the bass left', { name: 'pan the bass left' }],
+    ['place a marker here called mute the click', { name: 'mute the click' }],
+    ['marker here called guitar solo', { name: 'guitar solo' }],
+    ['add marker punch in', { name: 'punch in' }],
+    ['add marker reverb tail', { name: 'reverb tail' }],
+    ['add marker play it back', { name: 'play it back' }],
+    ['add marker "mute the bass"', { name: 'mute the bass' }],
+    ['can you add a marker called guitar solo', { name: 'guitar solo' }],
+    ['add a marker at bar 17 named solo the lead vocal', { name: 'solo the lead vocal', bar: 17 }]
+  ];
+  for (const [said, args] of cases) {
+    const r = await say(said);
+    assert.strictEqual(r.proposedActions.length, 1, said);
+    assert.strictEqual(r.proposedActions[0].type, 'insertMarker', said);
+    assert.deepStrictEqual(r.proposedActions[0].args, args, said);
+    assert.notStrictEqual(r.context && r.context.instant, true, said);
+  }
+  // Classified by the opening words only.
+  const aiOrchestrator = require('../server/services/aiOrchestrator');
+  const intent = (said) => (aiOrchestrator.classifyIntent(said) || {}).intent;
+  assert.strictEqual(intent('go to marker punch in'), 'goto_marker');
+  assert.strictEqual(intent('jump to marker mute the bass'), 'goto_marker');
+  // A region, or a marker's new name: nothing the rules can do, and never a track command.
+  for (const said of ['add a region called mute the bass', 'add region drums solo', 'rename marker 2 to mute the bass',
+    'name the marker solo the lead vocal', 'call the region arm the lead vocal']) {
+    assert.strictEqual(aiOrchestrator.classifyIntent(said), null, said);
+    assert.strictEqual(((await say(said)).proposedActions || []).length, 0, said);
+  }
+  // Untouched: track commands, a question, a negative, a track really called "Marker".
+  assert.strictEqual(intent('solo the guitar'), 'solo_track');
+  assert.strictEqual(intent('mute the marker track'), 'mute_track');
+  assert.strictEqual(intent('rename marker track to Cues'), 'rename_track');
+  assert.strictEqual(intent('delete marker 3'), 'insert_marker'); // as before this rule
+  assert.strictEqual(aiOrchestrator.classifyIntent("don't add a marker called solo"), null);
+  assert.notStrictEqual(intent('should I add a marker called solo?'), 'insert_marker');
+  assert.strictEqual((await say('solo the lead vocal')).proposedActions[0].type, 'soloTrack');
+});
+
 test('a marker at a bar is a marker there; a loop with no bars asks for them', async () => {
   await userProfile.updateField('assistantMode', 'default');
   markIntakeComplete('s-r64b');

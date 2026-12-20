@@ -404,6 +404,56 @@ test('the marker reply says what was added, not "markers and regions for 1 secti
   assert.strictEqual(failed.data.summary, 'Added 0 markers. 1 step failed.');
 });
 
+test('"organize tracks" really moves and colours the tracks, and says what it did', async () => {
+  const b = freshBridge();
+  const done = await workflowService.executeWorkflow(b, 'organizeSessionTracks', {});
+  assert.strictEqual(done.ok, true);
+  assert.strictEqual(done.data.summary, 'Moved 4 tracks into "Vocals" and 4 tracks into "Instruments" and color-coded them.');
+  const list = (await b.listTracks()).data;
+  const vocals = list.find((t) => t.name === 'Vocals');
+  const instruments = list.find((t) => t.name === 'Instruments');
+  assert.strictEqual(vocals.trackType, 'folder');
+  assert.strictEqual(instruments.trackType, 'folder');
+  for (const name of ['Lead Vocal', 'Vocal Double L', 'Vocal Double R', 'Adlibs']) {
+    const t = list.find((x) => x.name === name);
+    assert.strictEqual(t.parentTrackId, vocals.id, name);
+    assert.strictEqual(t.color, '#2ecc71', name);
+  }
+  for (const name of ['Drums Bus', 'Bass Synth', 'Guitar L', 'Guitar R']) {
+    const t = list.find((x) => x.name === name);
+    assert.strictEqual(t.parentTrackId, instruments.id, name);
+    assert.strictEqual(t.color, '#3498db', name);
+  }
+  // Each folder is followed by its own tracks, as in REAPER.
+  assert.deepStrictEqual(list.map((t) => t.name), ['Vocals', 'Lead Vocal', 'Vocal Double L', 'Vocal Double R', 'Adlibs',
+    'Instruments', 'Drums Bus', 'Bass Synth', 'Guitar L', 'Guitar R']);
+  assert.deepStrictEqual(list.map((t) => t.index), list.map((_t, i) => i));
+
+  // A track that could not be moved is named, not counted as moved.
+  const partly = freshBridge();
+  const realMove = partly.moveTrackToFolder.bind(partly);
+  partly.moveTrackToFolder = async (args) => {
+    const t = (await partly.listTracks()).data.find((x) => x.id === args.trackId);
+    return t.name === 'Adlibs' ? { ok: false, errors: ['Track or folder not found'] } : realMove(args);
+  };
+  const some = await workflowService.executeWorkflow(partly, 'organizeSessionTracks', {});
+  assert.strictEqual(some.ok, false);
+  assert.match(some.data.summary, /^Moved 3 tracks into "Vocals" and 4 tracks into "Instruments" and color-coded them\. Left where it was: "Adlibs"\.$/);
+
+  // A bridge whose folders don't come back as folders (the old simulated session):
+  // nothing can be moved, and the reply is not "done".
+  const flat = freshBridge();
+  const realList = flat.listTracks.bind(flat);
+  flat.listTracks = async () => {
+    const r = await realList();
+    return { ...r, data: r.data.map((t) => ({ ...t, trackType: t.trackType === 'folder' ? undefined : t.trackType })) };
+  };
+  const none = await workflowService.executeWorkflow(flat, 'organizeSessionTracks', {});
+  assert.strictEqual(none.ok, false);
+  assert.match(none.error, /^No tracks were moved into folders\. Left where they were: "Lead Vocal"/);
+  assert.ok((await realList()).data.every((t) => !t.parentTrackId));
+});
+
 test('a port that is already in use stops the server with a plain message', async () => {
   const net = require('node:net');
   const { spawn } = require('node:child_process');

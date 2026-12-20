@@ -108,6 +108,12 @@ module.exports = {
       return { ok: false, error, errors: problems.map((p) => `${p.method}: ${p.error}`), data: result };
     }
 
+    // A workflow that ran without an error but did not do its job says so in
+    // `notDone`; that is not reported as done.
+    if (result && result.notDone) {
+      return { ok: false, error: String(result.notDone), data: result };
+    }
+
     return { ok: true, data: result };
   },
 

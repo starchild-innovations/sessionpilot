@@ -529,6 +529,45 @@ window.SessionPilot.VoiceRouter = (() => {
     return 'Marker';
   }
 
+  // A sentence that opens by asking for a marker is about that marker, whatever words
+  // its name holds: "add marker guitar solo" names a marker, it does not solo the guitar.
+  // Only the opening words decide ("solo the guitar" is untouched). Same rule as
+  // markerLead in server/services/aiOrchestrator.js; `text` is normalizeText() output.
+  const MARKER_LEAD_IN = '^(?:(?:ok|okay|so|hey|and|now|alright|well|um+|uh+) )*(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:just )?';
+  const MARKER_MAKE = '(?:add|drop|place|put|insert|create|set|make) (?:me )?(?:(?:a|an|another|one more) )?(?:new )?';
+  const MARKER_SECTIONS = 'intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude';
+  const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}(?:marker|bookmark)\\b|marker (?:here )?(?:called|named) )`);
+  const MARKER_BOOKMARK_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}bookmark\\b`);
+  const MARKER_GOTO_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?marker \\S`);
+  const MARKER_SECTION_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?(?:the )?(?:${MARKER_SECTIONS})(?: \\d+)?$`);
+  // "mark this as …", "add a note …": a session note, which the server writes.
+  const MARKER_NOTE_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:mark (?:this|that|it|here)\\b|add (?:a |another )?note\\b)`);
+  // "add a region called …", "rename marker 2 to …": nothing this page can do, and not a track command.
+  const MARKER_OTHER_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}region\\b|(?:rename|name|call) (?:(?:the|this|that|my|a) )?(?:last |next )?(?:marker|region)\\b(?! tracks?\\b))`);
+  function markerLead(text) {
+    if (MARKER_INSERT_LEAD_RE.test(text)) return 'insert';
+    if (MARKER_BOOKMARK_LEAD_RE.test(text)) return 'bookmark';
+    if (MARKER_GOTO_LEAD_RE.test(text)) return 'goto';
+    if (MARKER_SECTION_LEAD_RE.test(text)) return 'section';
+    if (MARKER_NOTE_LEAD_RE.test(text) || MARKER_OTHER_LEAD_RE.test(text)) return 'server';
+    return null;
+  }
+
+  // The name and bar of a marker request, read the way the server reads a typed one:
+  // "at bar 12" says where, "here" is not part of the name, and everything after
+  // "marker (called)" is the name.
+  function markerRequest(transcript) {
+    const out = {};
+    const said = String(transcript || '').trim().replace(/[.!?]+$/, '');
+    const barMatch = said.match(/\b(?:at|on|to)\s+bar\s*(\d+)\b/i);
+    if (barMatch && parseInt(barMatch[1], 10) >= 1) out.bar = parseInt(barMatch[1], 10);
+    const rest = said.replace(/\s*\b(?:at|on|to)\s+bar\s*\d+\b/i, '').replace(/\s*\b(?:here|at\s+the\s+cursor)\b/i, '').trim();
+    const quoted = rest.match(/(?:marker|bookmark)\s*(?:called|named|:)?\s*["'](.+?)["']/i);
+    const label = quoted || rest.match(/(?:marker|bookmark)\s+(?:called\s+|named\s+)?(.+)/i);
+    out.name = label && label[1].trim() ? label[1].trim() : 'Marker';
+    return out;
+  }
+
   function extractTrackNameForCreate(text) {
     const quoted = text.match(/(?:create|add|new)(?: a)? track(?: called| named)?\s+["'](.+?)["']/i);
     if (quoted) return quoted[1];
@@ -678,6 +717,47 @@ window.SessionPilot.VoiceRouter = (() => {
     if (/^(?:please )?remember that\b/.test(text) ||
         /\bmy (?:hook|chorus) workflow is\b/.test(text) ||
         /\bi punch in by (?:region|track)\b/.test(text)) {
+      return { kind: 'fallback' };
+    }
+
+    // Marker requests come before the track commands: the words after "marker" are a
+    // name ("add marker guitar solo"), not a command for a track.
+    const lead = markerLead(text);
+    if (lead === 'insert') {
+      const marker = markerRequest(transcript);
+      const where = marker.bar ? ` at bar ${marker.bar}` : '';
+      return {
+        kind: 'execute',
+        pending: makePendingAction('insertMarker', marker.bar ? { name: marker.name, bar: marker.bar } : { name: marker.name }, `Insert marker "${marker.name}"${where}`),
+        successMessage: `Inserted marker "${marker.name}"${where}.`
+      };
+    }
+    if (lead === 'bookmark') {
+      const markerName = extractMarkerName(transcript);
+      return {
+        kind: 'execute',
+        pending: makePendingAction('insertMarker', { name: markerName }, `Insert marker "${markerName}"`),
+        successMessage: `Inserted marker "${markerName}".`
+      };
+    }
+    if (lead === 'goto') {
+      const name = text.match(/(?:go|jump) ?to ?marker (.+)/)[1].trim();
+      return {
+        kind: 'execute',
+        pending: makePendingAction('goToMarker', { name }, `Go to marker "${name}"`),
+        successMessage: `Navigated to marker "${name}".`
+      };
+    }
+    if (lead === 'section') {
+      const section = text.match(new RegExp(`(?:go|jump) ?to ?(?:the )?(${MARKER_SECTIONS})(?: (\\d+))?$`));
+      const name = section[2] ? `${section[1]} ${section[2]}` : section[1];
+      return {
+        kind: 'execute',
+        pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`),
+        successMessage: `Navigated to "${name}".`
+      };
+    }
+    if (lead === 'server') {
       return { kind: 'fallback' };
     }
 
