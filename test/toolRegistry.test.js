@@ -109,6 +109,18 @@ test('get_session_state leaves out paths that recent actions reported', async ()
   assert.match(JSON.stringify(context.recentActions), /someone/);
 });
 
+test('get_session_state leaves out paths inside error text', async () => {
+  const MockReaperBridge = require('../server/bridge/MockReaperBridge');
+  const { buildSessionContext } = require('../server/services/contextBuilder');
+  const context = await buildSessionContext(new MockReaperBridge());
+  const luaError = 'C:/Users/someone/AppData/Roaming/REAPER/Scripts/SessionPilotBridge.lua:1588: attempt to index a nil value';
+  context.warnings = [`markers: ${luaError}`];
+  context.recentActions = [{ kind: 'execution', type: 'armTrack', ok: false, error: luaError }];
+  const json = JSON.stringify(sessionStateForAgent(context));
+  assert.ok(!json.includes('someone'), json);
+  assert.match(json, /markers: <path>:1588: attempt to index a nil value/);
+});
+
 test('the get_session_state tool runs the filter', async () => {
   const MockReaperBridge = require('../server/bridge/MockReaperBridge');
   const { byName } = buildTools();

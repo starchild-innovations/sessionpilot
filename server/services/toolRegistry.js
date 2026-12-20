@@ -13,6 +13,7 @@
 const workflowService = require('./workflowService');
 const { buildSessionContext } = require('./contextBuilder');
 const userProfile = require('./userProfile');
+const { scrubPaths } = require('./agentToolResult');
 
 // Keys whose values are file or folder locations on this computer, such as
 // projectPath, recordingPath, outputPath and outputFile.
@@ -47,7 +48,8 @@ function sessionStateForAgent(context) {
   const summary = userProfile.summarize(out.userProfile);
   delete out.userProfile;
   if (summary) out.preferences = summary;
-  return out;
+  // Paths inside any text, such as an error from the REAPER script, go too.
+  return scrubPaths(out);
 }
 
 // Actions kept out of the write-tool surface:

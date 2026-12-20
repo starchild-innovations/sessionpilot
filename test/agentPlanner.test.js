@@ -85,3 +85,117 @@ test('runAgent returns null when Claude gives no text and no actions (cut off or
     assert.strictEqual(res, null, `stop_reason ${stop} should fall back`);
   }
 });
+
+// A client that asks for get_session_state once and keeps what it was sent.
+function readingClient(sent) {
+  let i = 0;
+  return {
+    messages: {
+      create: async (req) => {
+        i++;
+        if (i === 1) return { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'r1', name: 'get_session_state', input: {} }] };
+        const last = req.messages[req.messages.length - 1];
+        sent.push(...last.content.filter((c) => c.type === 'tool_result'));
+        return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Read it.' }] };
+      }
+    }
+  };
+}
+
+async function bridgeWithTracks(count) {
+  const bridge = new MockBridge();
+  const template = bridge._tracks[bridge._tracks.length - 1];
+  for (let n = bridge._tracks.length; n < count; n++) {
+    bridge._tracks.push({ ...template, id: `track_${n + 1}`, index: n, name: `Perc ${n + 1}`, isSelected: false });
+  }
+  // Real REAPER reports a colour and live meter peaks for every track.
+  for (const t of bridge._tracks) Object.assign(t, { color: '#888888', peakL: 0.123456, peakR: 0.654321 });
+  return bridge;
+}
+
+test('a 24-track session reaches Claude whole, as valid JSON with markers and warnings', async () => {
+  const bridge = await bridgeWithTracks(24);
+  const sent = [];
+  await runAgent({ client: readingClient(sent), bridge, message: 'what is in my session?' });
+  assert.strictEqual(sent.length, 1);
+  const state = JSON.parse(sent[0].content);
+  assert.strictEqual(state.tracks.length, 24);
+  assert.ok(state.tracks.some((t) => t.name === 'Perc 24'));
+  for (const key of ['markers', 'sections', 'recording', 'warnings', 'recentActions']) {
+    assert.ok(key in state, `${key} is kept`);
+  }
+  assert.ok(!('notShown' in state));
+});
+
+test('a very large session leaves tracks off the end with a note, never mid-text', async () => {
+  const bridge = await bridgeWithTracks(400);
+  const sent = [];
+  await runAgent({ client: readingClient(sent), bridge, message: 'what is in my session?' });
+  const { fitToolResult, RESULT_LIMIT } = require('../server/services/agentToolResult');
+  assert.ok(sent[0].content.length <= RESULT_LIMIT);
+  const state = JSON.parse(sent[0].content);
+  assert.ok(state.tracks.length > 24 && state.tracks.length < 400, `kept ${state.tracks.length}`);
+  assert.strictEqual(state.notShown.tracks, 400 - state.tracks.length);
+  assert.match(state.note, /more tracks not shown/);
+  assert.ok(!('peakL' in state.tracks[0]) && !('color' in state.tracks[0]), 'meter peaks and colours go first');
+  for (const key of ['markers', 'sections', 'recording', 'warnings', 'recentActions']) {
+    assert.ok(key in state, `${key} is kept`);
+  }
+  // Anything else too large still comes back as valid JSON.
+  const huge = fitToolResult({ blob: 'x'.repeat(50000) }, 2000);
+  assert.ok(huge.length <= 2000);
+  JSON.parse(huge);
+  const list = fitToolResult(Array.from({ length: 5000 }, (_, i) => ({ param: i, name: 'Gain' })), 3000);
+  assert.ok(list.length <= 3000);
+  assert.ok(JSON.parse(list).notShown.items > 0);
+});
+
+test('paths inside error text do not reach Claude', async () => {
+  const luaError = 'C:/Users/some user/AppData/Roaming/REAPER/Scripts/SessionPilotBridge.lua:1588: attempt to index a nil value';
+  const bridge = new MockBridge();
+  bridge.getTrackFx = async () => { throw new Error(luaError); };
+  const realList = bridge.getMarkersAndRegions.bind(bridge);
+  bridge.getMarkersAndRegions = async () => ({ ...(await realList()), errors: [luaError] });
+  let i = 0;
+  const sent = [];
+  const client = {
+    messages: {
+      create: async (req) => {
+        i++;
+        if (i === 1) {
+          sent.push(req.messages[req.messages.length - 1].content);
+          return { stop_reason: 'tool_use', content: [
+            { type: 'tool_use', id: 'a', name: 'get_session_state', input: {} },
+            { type: 'tool_use', id: 'b', name: 'get_track_fx', input: { trackId: 'track_1' } }
+          ] };
+        }
+        sent.push(JSON.stringify(req.messages[req.messages.length - 1].content));
+        return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] };
+      }
+    }
+  };
+  await runAgent({ client, bridge, message: 'check my plugins' });
+  const all = sent.join('\n');
+  assert.ok(!/some user|AppData|Users/.test(all), all.slice(0, 400));
+  assert.match(all, /<path>:1588: attempt to index a nil value/);
+});
+
+test('scrubText removes paths and leaves ordinary words alone', () => {
+  const { scrubText } = require('../server/services/agentToolResult');
+  const cases = [
+    ['Failed to write command file: ENOENT: no such file or directory, open \'C:\\Users\\Jo Smith\\AppData\\Local\\Temp\\sp\\commands\\1.json\'',
+      'Failed to write command file: ENOENT: no such file or directory, open \'<path>\''],
+    ['render saved to D:/Music/Exports/Song.wav, 3 stems', 'render saved to <path>, 3 stems'],
+    ['share \\\\nas\\audio\\takes\\vox.wav failed', 'share <path> failed'],
+    ['open ~/Desktop/y.rpp failed', 'open <path> failed'],
+    ['/home/jo/reaper/SessionPilotBridge.lua:12: bad', '<path>:12: bad']
+  ];
+  for (const [input, want] of cases) assert.strictEqual(scrubText(input), want);
+  // Two paths in one sentence may become one mark; neither is sent.
+  const two = scrubText('see /Users/jo/Music/x.rpp and ~/Desktop/y.rpp');
+  assert.ok(two.startsWith('see <path>') && !/jo|Desktop|Music/.test(two), two);
+  for (const keep of ['VST3: Pro-Q 3 (FabFilter)', 'JS: utility/volume', 'Kick/Snare bus', 'starts at 1:30',
+    'A/B vocal', 'https://example.com/home/page', 'Lead Vocal']) {
+    assert.strictEqual(scrubText(keep), keep);
+  }
+});

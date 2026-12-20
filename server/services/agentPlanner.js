@@ -13,6 +13,7 @@
 const { buildTools } = require('./toolRegistry');
 const { buildAgentContext } = require('./agentContext');
 const { hasTrack, needsNamedTrack } = require('./planDescriber');
+const { fitToolResult, scrubText } = require('./agentToolResult');
 
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch (_e) { /* optional dependency */ }
@@ -57,7 +58,7 @@ async function runAgent({ client, bridge, message, history = [] }) {
   if (!active) return null;
 
   const { tools, byName } = buildTools();
-  const context = await buildAgentContext(bridge);
+  const context = scrubText(await buildAgentContext(bridge));
 
   const system = [{ type: 'text', text: AGENT_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }];
   const messages = [
@@ -96,7 +97,8 @@ async function runAgent({ client, bridge, message, history = [] }) {
         let isError = false;
         try { out = await def.execute(bridge, tu.input || {}); }
         catch (e) { out = { error: String((e && e.message) || e) }; isError = true; }
-        const toolResult = { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out).slice(0, 6000) };
+        // Always valid JSON within the size limit, with no file or folder paths.
+        const toolResult = { type: 'tool_result', tool_use_id: tu.id, content: fitToolResult(out) };
         if (isError) toolResult.is_error = true;
         toolResults.push(toolResult);
       } else if (def && def.kind === 'write' && needsNamedTrack(tu.name) && !hasTrack(tu.input || {})) {
