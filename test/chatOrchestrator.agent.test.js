@@ -140,6 +140,33 @@ test('an outage is described as an outage, not as unreachable', async () => {
   assert.match(res.message, /overloaded or having an outage/);
 });
 
+test('an outage in AI Engineer mode never switches to the Default-mode wording', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-529b');
+  const bridge = new MockBridge();
+  const planner = require('../server/services/llmPlanner');
+  const realPlan = planner.plan;
+  const realTake = planner.takeLastLlmError;
+  const overloaded = () => { const e = new Error('overloaded'); e.status = 529; return e; };
+  // Default mode's planner fails the same way, as it does when Claude is overloaded.
+  planner.plan = async () => null;
+  planner.takeLastLlmError = () => overloaded();
+  try {
+    const agent = async () => { throw overloaded(); };
+    const first = await orchestrator.processMessage(bridge, 'build me a harmony stack over the hook',
+      { sessionId: 's-529b', __agentOverride: agent });
+    assert.match(first.message, /AI Engineer mode is unavailable: Claude is overloaded/);
+    for (const msg of ['build me a harmony stack over the bridge', 'build me a harmony stack over the intro']) {
+      const res = await orchestrator.processMessage(bridge, msg, { sessionId: 's-529b', __agentOverride: agent });
+      assert.doesNotMatch(res.message, /SessionPilot used its built-in rules/);
+      assert.doesNotMatch(res.message, /AI Engineer mode is unavailable/, 'shown once per session');
+    }
+  } finally {
+    planner.plan = realPlan;
+    planner.takeLastLlmError = realTake;
+  }
+});
+
 test('typed questions never map to actions; advice questions still work', () => {
   const ai = require('../server/services/aiOrchestrator');
   for (const q of ['How do I mute the drums?', 'Should I arm the vocal track?', 'When should I start recording?',

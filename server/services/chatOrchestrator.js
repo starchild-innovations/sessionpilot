@@ -368,7 +368,9 @@ module.exports = {
     // When AI Engineer mode has just waited out Claude, Default mode answers from
     // its built-in rules rather than asking Claude again and waiting as long.
     let claudeTimedOut = false;
-    if (profile.assistantMode === 'ai' && !isFastPath) {
+    // In AI Engineer mode its own notice explains a Claude problem, not Default mode's.
+    const agentAttempted = profile.assistantMode === 'ai' && !isFastPath;
+    if (agentAttempted) {
       const agentFn = options.__agentOverride || runAgent;
       // Any agent failure (no credits, bad key, outage) falls back to Default mode.
       let agentResult = null;
@@ -474,7 +476,7 @@ module.exports = {
 
     // Default-mode planner/advisor errors (with a key set) are explained once per session.
     const llmErr = typeof planner.takeLastLlmError === 'function' ? planner.takeLastLlmError(sessionId) : null;
-    if (llmErr && !agentNotice) {
+    if (llmErr && !agentNotice && !agentAttempted) {
       const notice = describePlannerFailure(llmErr);
       if (agentNoticeShown.get(sessionId) !== notice) {
         agentNoticeShown.set(sessionId, notice);
