@@ -278,7 +278,19 @@ const INTENT_PATTERNS = [
   { patterns: [/rename.*track/i, /^\s*(?:please\s+)?rename\s+\S/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
   { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i], intent: 'create_track', actionType: 'safe_action' },
   { patterns: [/duplicate/i, /\bcopy\s+(this|that|the)?\s*track/i], intent: 'duplicate_track', actionType: 'safe_action' },
-  { patterns: [/marker/i, /drop\s*(a\s*)?marker/i], intent: 'insert_marker', actionType: 'safe_action' },
+  // Any other sentence asks for a new marker only with an adding word near "marker":
+  // "let's drop a marker here", "I want a marker here", "new marker", "marker here".
+  // "delete marker 3" and other changes to a marker are caught first (markerLead 'edit').
+  {
+    patterns: [
+      /\b(?:add|drop|place|put|insert|create|want|need|new)\b(?:\s+[\w'-]+){0,2}?\s+(?:marker|bookmark)\b(?!\s+tracks?\b)/i,
+      /^\s*(?:a\s+)?(?:new\s+)?marker(?:\s+here)?\s*[.!]*\s*$/i,
+      /\bmarker\s+(?:here|(?:at|on)\s+bar\s*\d+)\b/i
+    ],
+    intent: 'insert_marker', actionType: 'safe_action'
+  },
+  // "delete marker 3", "make marker 2 red": the rules can't change a marker; say so.
+  { patterns: [], intent: 'marker_edit', actionType: 'advice' },
   // "Is the vocal armed?" - answer from the session instead of acting
   {
     patterns: [/^(?:(?:ok(?:ay)?|so|um+|uh+|hey|well)\b[\s,]*)*(is|are)\b.*\b(armed|muted|soloed|solo'?d|monitoring|monitored)\b/i],
@@ -521,6 +533,15 @@ async function pinTrack(bridge, track) {
  * @param {boolean} [options.placeIsFine] - "the takes for the chorus" may mean the
  *   selected track
  */
+// The bridge's words for "REAPER did not answer" (as in workflowService's GONE_AWAY_RE).
+const REAPER_GONE_RE = /timed out|failed to write command|not connected/i;
+const REAPER_NOT_ANSWERING_MESSAGE = "REAPER isn't answering, so nothing was changed. Check that REAPER is open and the SessionPilot bridge script is running, then try again.";
+function reaperNotAnswering() {
+  const err = new Error(REAPER_NOT_ANSWERING_MESSAGE);
+  err.reaperNotAnswering = true;
+  return err;
+}
+
 async function targetTrack(bridge, message, options = {}) {
   const text = messageText(message);
   const names = options.names === undefined ? message : options.names;
@@ -529,6 +550,11 @@ async function targetTrack(bridge, message, options = {}) {
   // with no name the selected track is used anyway.
   if (/ (this|that|current|selected) track /.test(text)) return bridge.getSelectedTrack();
   const list = await bridge.listTracks();
+  // REAPER stopped answering: say so, instead of asking for a selected track
+  // (which would wait out a second timeout and give the wrong advice).
+  if (list && list.ok === false && REAPER_GONE_RE.test(String((list.errors || [])[0] || list.error || ''))) {
+    throw reaperNotAnswering();
+  }
   if (list && list.ok && Array.isArray(list.data)) {
     // "mute tracks 3 and 4", "tracks 3 to 5", "track 3, 4": one track at a time.
     // "tracks 1-3", "track 3 & 4", "mute all": also one at a time.
@@ -687,17 +713,31 @@ function parseRename(message) {
 // untouched). The voice router has the same rule (public/modules/voiceRouter.js).
 //   insert: "add marker X", "drop a marker called X", "marker here called X"
 //   goto:   "go to marker X"
-//   other:  "add a region called X", "rename marker 2 to X". The rules can't do these,
+//   edit:   "delete marker 3", "move marker 2 to bar 40", "make marker 2 red", "clear all
+//           markers". The rules can't change an existing marker: they say so, and never
+//           add a new one instead.
+//   other:  "add a region called X", "name the marker X". The rules can't do these,
 //           and they are not track commands either.
 const MARKER_LEAD_IN = '^\\s*(?:(?:ok(?:ay)?|so|hey|and|now|alright|well|um+|uh+)\\b[\\s,.!-]*)*(?:please\\s+)?(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:just\\s+)?';
-const MARKER_MAKE = '(?:add|drop|place|put|insert|create|set|make)\\s+(?:me\\s+)?(?:(?:a|an|another|one\\s+more)\\s+)?(?:new\\s+)?';
-const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}marker\\b|marker\\s+(?:here\\s+)?(?:called|named)\\s)`, 'i');
+// "set" and "make" add a marker only with "a"/"new" ("set a marker", "make a new marker"):
+// "set marker 3 to chorus" and "make marker 2 red" are edits.
+const MARKER_MAKE = '(?:(?:add|drop|place|put|insert|create)\\s+(?:me\\s+)?(?:(?:a|an|another|one\\s+more)\\s+)?(?:new\\s+)?|(?:set|make)\\s+(?:me\\s+)?(?:(?:a|an|another|one\\s+more)\\s+(?:new\\s+)?|new\\s+))';
+// "add a marker track" is about a track, not a marker.
+const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}marker\\b(?!\\s+tracks?\\b)|marker\\s+(?:here\\s+)?(?:called|named)\\s)`, 'i');
 const MARKER_GOTO_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump)\\s*to\\s*marker\\s+\\S`, 'i');
 const MARKER_OTHER_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}region\\b|(?:rename|name|call)\\s+(?:(?:the|this|that|my|a)\\s+)?(?:last\\s+|next\\s+)?(?:marker|region)\\b(?!\\s+tracks?\\b))`, 'i');
+// A change to a marker that exists: a changing word, then at most two words, then "marker(s)".
+// Anywhere in the sentence, but never "marker track" (a track) or "move to marker 2".
+const MARKER_EDIT_DET = '(?:(?:the|this|that|my|these|those|all(?:\\s+(?:of\\s+)?the)?|every|each)\\s+)?(?:[\\w\'-]+\\s+){0,2}?';
+const MARKER_EDIT_RE = new RegExp(
+  `\\b(?:(?:delete|remove|clear|erase|get\\s+rid\\s+of|move|shift|drag|nudge|slide|rename|relabel|recolou?r|colou?r|edit|change|update)\\s+(?!to\\b)` +
+  `|(?:set|make)\\s+(?!(?:me\\s+)?(?:a|an|another|one\\s+more|new)\\b))${MARKER_EDIT_DET}markers?\\b(?!\\s+tracks?\\b)`, 'i');
+const MARKER_EDIT_REPLY = "I can add a marker or go to one, but I can't move, rename, recolour or delete markers yet. Please do that in REAPER for now.";
 function markerLead(message) {
   const text = String(message || '');
   if (MARKER_INSERT_LEAD_RE.test(text)) return 'insert';
   if (MARKER_GOTO_LEAD_RE.test(text)) return 'goto';
+  if (MARKER_EDIT_RE.test(text)) return 'edit';
   if (MARKER_OTHER_LEAD_RE.test(text)) return 'other';
   return null;
 }
@@ -710,6 +750,7 @@ function classifyIntent(message) {
   const lead = question ? null : markerLead(message);
   if (lead === 'insert') return INTENT_PATTERNS.find((e) => e.intent === 'insert_marker');
   if (lead === 'goto') return INTENT_PATTERNS.find((e) => e.intent === 'goto_marker');
+  if (lead === 'edit') return INTENT_PATTERNS.find((e) => e.intent === 'marker_edit');
   if (lead === 'other') return null;
   for (const entry of INTENT_PATTERNS) {
     // A question gets advice only: skip every intent that would change the session.
@@ -1417,6 +1458,9 @@ async function handleDirectAction(bridge, matched, message) {
     case 'manage_fx_chain':
     case 'list_fx':
       return handleFxCommand(bridge, matched, message, baseContext);
+
+    case 'marker_edit':
+      return buildResponse(MARKER_EDIT_REPLY, [], 'advice', baseContext);
 
     case 'arm_track': {
       const selected = await targetTrack(bridge, message, { names: withoutSwitchWords(message, 'arm') });
@@ -2387,6 +2431,20 @@ module.exports = {
   buildResponse,
 
   async processMessage(bridge, message, options = {}) {
+    try {
+      return await processClassified(bridge, message, options);
+    } catch (err) {
+      // A track command whose track list REAPER never sent (see targetTrack).
+      if (err && err.reaperNotAnswering) {
+        return buildResponse(REAPER_NOT_ANSWERING_MESSAGE, [], 'advice', { route: 'rule_based', reaperNotAnswering: true });
+      }
+      throw err;
+    }
+  }
+};
+
+async function processClassified(bridge, message, options = {}) {
+  {
     // 1. Classify intent
     const matched = options.matchedIntent || classifyIntent(message);
 
@@ -2458,4 +2516,4 @@ module.exports = {
     // Handle direct action intents
     return await handleDirectAction(bridge, matched, message);
   }
-};
+}

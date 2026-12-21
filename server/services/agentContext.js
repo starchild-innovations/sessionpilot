@@ -7,6 +7,7 @@
 
 const { buildSessionContext } = require('./contextBuilder');
 const { analyzeSession } = require('./sessionHealthCheck');
+const { describeSections } = require('./llmPlanner');
 
 function formatTrackLine(t) {
   const flags = [];
@@ -47,7 +48,7 @@ async function buildAgentContext(bridge) {
     `Tracks (${tracks.length}):`,
     ...trackLines,
     sections.length
-      ? `Sections: ${sections.map((s) => `${s.name}[${s.startBar}-${s.endBar}]`).join(', ')}`
+      ? `Sections: ${describeSections(sections)}`
       : 'Sections: none',
     health.length
       ? `Health warnings: ${health.map((h) => `${h.severity}:${h.message}`).join('; ')}`

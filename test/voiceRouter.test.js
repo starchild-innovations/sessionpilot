@@ -346,9 +346,10 @@ test('a spoken marker request names a marker, whatever track or command words th
 
   // A note, a region or a marker's new name: the server answers; no track is touched.
   for (const said of ['mark this as mute the bass', 'add a note solo the lead vocal', 'add a region called mute the bass',
-    'add region drums solo', 'rename marker 2 to mute the bass', 'name the marker solo the lead vocal', 'call the region arm the lead vocal']) {
+    'add region drums solo', 'name the marker solo the lead vocal', 'call the region arm the lead vocal']) {
     assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
   }
+  assert.match((await VR.route('rename marker 2 to mute the bass')).reply, /can't move, rename, recolour or delete markers yet/);
   const bookmark = await VR.route('bookmark mute the bass');
   assert.strictEqual(bookmark.pending.actions[0].type, 'insertMarker');
 
@@ -361,4 +362,27 @@ test('a spoken marker request names a marker, whatever track or command words th
   }
   assert.match((await VR.route('solo the guitar')).reply, /Which track do you mean/);
   assert.match((await VR.route('mute the marker track')).reply, /don't see a track called "marker"/);
+});
+
+test('a spoken change to an existing marker is answered, never run as a new marker', async () => {
+  for (const said of ['remove the last marker', 'delete marker 3', 'delete the chorus marker', 'move marker 2 to bar 40',
+    'move the chorus marker to bar 40', 'make marker 2 red', 'set marker 3 to chorus', 'clear all markers',
+    'remove all the markers', 'delete every marker', 'change marker 2 to bridge', 'color marker 1 blue', 'Get rid of that marker.']) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'handled', said);
+    assert.match(r.reply, /can't move, rename, recolour or delete markers yet/, said);
+  }
+  // Not a marker, and not run here: the server answers these.
+  for (const said of ['add a marker track', 'move to marker 2']) {
+    assert.strictEqual((await VR.route(said)).kind, 'fallback', said);
+  }
+  // Adding words still add one.
+  for (const [said, args] of [['marker here', { name: 'Marker' }], ["let's drop a marker here", { name: 'Marker' }],
+    ['i want a marker here', { name: 'Marker' }], ['new marker', { name: 'Marker' }], ['make a new marker', { name: 'Marker' }],
+    ['set a marker at bar 5', { name: 'Marker', bar: 5 }], ['make a marker called hook', { name: 'hook' }]]) {
+    const r = await VR.route(said);
+    assert.strictEqual(r.kind, 'execute', said);
+    assert.strictEqual(r.pending.actions[0].type, 'insertMarker', said);
+    assert.deepStrictEqual(r.pending.actions[0].args, args, said);
+  }
 });

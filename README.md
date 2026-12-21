@@ -42,7 +42,7 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Session templates: save a session's track layout (names, colours, levels, pan), markers and regions, and add them to another session
 - Track organization with folder management, color-coding, and rough mixing
 - Monitoring and input level diagnostics
-- Marker navigation ("go to chorus", "jump to verse 2")
+- Markers: add one ("add a marker called Hook at bar 12") and go to one ("go to chorus", "jump to verse 2"). SessionPilot can't move, rename, recolour or delete a marker yet; it says so and changes nothing, so do that in REAPER
 - Undo/redo with history log. With REAPER connected this is REAPER's own undo; the simulated session undoes its last 50 changes
 - Start a render of the mix or stems with the settings last used in REAPER's Render window
 
@@ -186,7 +186,7 @@ Extend `ReaperBridge` base class and implement all methods. The bridge contract 
 | GET | /api/markers | Markers and regions |
 | GET | /api/workflows | Available workflows |
 | POST | /api/chat | Send message to AI assistant |
-| POST | /api/actions/execute | Execute action or workflow |
+| POST | /api/actions/execute | Execute action or workflow (a workflow that asks before it changes the session needs `"confirmed": true`; `GET /api/workflows` lists which with `requiresConfirmation`) |
 | POST | /api/actions/preview | Preview workflow actions |
 | GET | /api/transport | Current transport state (play/stop/record position) |
 | GET | /api/tracks/:id/fx/:idx/params | FX parameters for a specific plugin |
@@ -242,7 +242,7 @@ Method signatures use JSON-schema-friendly argument objects.
 | batchRecording | Playlist-style multi-song recording setup with markers and regions |
 | exportBounce | Start REAPER's render of the mix, stems, or both. Format, sample rate, bit depth, folder and the stems setting come from REAPER's Render window; set them there first |
 
-A workflow runs as a whole when you confirm it. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
+A workflow runs as a whole when you confirm it, one run at a time: a second "yes" from another tab while it is running starts nothing and says so. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. Running "organize tracks" again reuses the Vocals and Instruments folders and moves only the tracks that are not in them yet; when every track is already in place it says so and changes nothing. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
 
 ## Direct Actions
 

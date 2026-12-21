@@ -6,21 +6,26 @@
 //    Claude. They usually hold the OS user name.
 //  - fitToolResult: the reply always fits the size limit and is always valid
 //    JSON. A large session first loses fields Claude does not plan with (meter
-//    peaks, colours); then tracks are left off the end with a note saying how
+//    peaks, colours), then the long lists inside its summaries (recording) are
+//    shortened; then tracks are left off the end with a note saying how
 //    many, never cut in the middle of the text.
 
 const RESULT_LIMIT = 16000;
 const PATH_MARK = '<path>';
 
 // A Windows drive path (C:\Users\x\..., D:/Music/...), a network path
-// (\\server\share\...) or a home path (/Users/x/..., /home/x/..., ~/...).
+// (\\server\share\...), a home or drive path on macOS/Linux (/Users/x/...,
+// /home/x/..., ~/..., /Volumes/Studio SSD/..., /mnt/..., /media/...), or the
+// shortened script path Lua puts in its errors ("...s\Alice\reaper\Bridge.lua:812:").
 // Middle folders may hold spaces; the last part stops at a space, a quote or
 // a colon, so "...Bridge.lua:1588: attempt to index nil" keeps its message.
 const SEGMENTS = String.raw`(?:[^\\/\r\n"'<>|*?:]*[\\/])*[^\s\\/"'<>|*?:,;)\]]*`;
 const PATH_IN_TEXT = new RegExp(
   String.raw`(?<![A-Za-z0-9_])[A-Za-z]:[\\/]` + SEGMENTS +
   String.raw`|\\\\[^\\\s"']+\\` + SEGMENTS +
-  String.raw`|(?<![A-Za-z0-9_.])(?:~|/Users|/home|/root)/` + SEGMENTS,
+  String.raw`|(?<![A-Za-z0-9_.])(?:~|/Users|/home|/root|/Volumes|/mnt|/media)/` + SEGMENTS +
+  // Lua's "..." (or "…") then a partial path with at least one folder separator.
+  String.raw`|(?:\.\.\.|…)[^\s\\/"'<>|*?:]*[\\/]` + SEGMENTS,
   'g'
 );
 
@@ -63,6 +68,26 @@ function compactSession(state) {
   }
   if (Array.isArray(state.tracks) && state.tracks.some(t => t && Array.isArray(t.takes))) {
     out.takesNote = 'Takes are given as takeCount; call list_takes for one track\'s takes.';
+  }
+  return out;
+}
+
+// Lists inside the session's summaries (recording.tracksWithTakes, recording.armedTracks)
+// grow with the track count. Keep the first few of each, with how many were left off,
+// before any track is dropped: the counts beside them (armedTrackCount, totalTakeCount) stay.
+const SUMMARY_LIST_KEEP = 10;
+function compactSummaries(state) {
+  const out = { ...state };
+  for (const [key, value] of Object.entries(state)) {
+    if (key === 'tracks' || key === 'selectedTrack' || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+    let changed = null;
+    for (const [inner, list] of Object.entries(value)) {
+      if (!Array.isArray(list) || list.length <= SUMMARY_LIST_KEEP) continue;
+      changed = changed || { ...value };
+      changed[inner] = list.slice(0, SUMMARY_LIST_KEEP);
+      changed[`${inner}NotShown`] = list.length - SUMMARY_LIST_KEEP;
+    }
+    if (changed) out[key] = changed;
   }
   return out;
 }
@@ -113,6 +138,9 @@ function fitToolResult(value, limit = RESULT_LIMIT) {
   const isSession = Array.isArray(v.tracks);
   if (isSession) {
     v = compactSession(v);
+    text = JSON.stringify(v);
+    if (text.length <= limit) return text;
+    v = compactSummaries(v);
     text = JSON.stringify(v);
     if (text.length <= limit) return text;
   }

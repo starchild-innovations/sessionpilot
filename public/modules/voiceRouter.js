@@ -504,6 +504,11 @@ window.SessionPilot.VoiceRouter = (() => {
       : (preview.data && preview.data.requiresConfirmation);
     const summary = preview.message || (preview.data && preview.data.summary) || fallbackLabel;
 
+    // "Your tracks are already organized": say so; there is nothing to run or confirm.
+    if (proposedActions.length === 0 && (preview.nothingToDo || (preview.data && preview.data.nothingToDo))) {
+      return { kind: 'handled', reply: summary };
+    }
+
     return {
       kind: requiresConfirmation ? 'pending' : 'execute',
       pending: {
@@ -534,9 +539,22 @@ window.SessionPilot.VoiceRouter = (() => {
   // Only the opening words decide ("solo the guitar" is untouched). Same rule as
   // markerLead in server/services/aiOrchestrator.js; `text` is normalizeText() output.
   const MARKER_LEAD_IN = '^(?:(?:ok|okay|so|hey|and|now|alright|well|um+|uh+) )*(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:just )?';
-  const MARKER_MAKE = '(?:add|drop|place|put|insert|create|set|make) (?:me )?(?:(?:a|an|another|one more) )?(?:new )?';
+  // "set" and "make" add a marker only with "a"/"new": "make marker 2 red" is an edit.
+  const MARKER_MAKE = '(?:(?:add|drop|place|put|insert|create) (?:me )?(?:(?:a|an|another|one more) )?(?:new )?|(?:set|make) (?:me )?(?:(?:a|an|another|one more) (?:new )?|new ))';
   const MARKER_SECTIONS = 'intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude';
-  const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}(?:marker|bookmark)\\b|marker (?:here )?(?:called|named) )`);
+  // "add a marker track" is about a track, not a marker.
+  const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}(?:marker|bookmark)\\b(?! tracks?\\b)|marker (?:here )?(?:called|named) )`);
+  // A change to a marker that exists ("delete marker 3", "move marker 2 to bar 40", "clear all
+  // markers"): nothing this page or the server can do yet, and never a new marker. Same rule
+  // as MARKER_EDIT_RE in server/services/aiOrchestrator.js.
+  const MARKER_EDIT_RE = new RegExp(
+    '\\b(?:(?:delete|remove|clear|erase|get rid of|move|shift|drag|nudge|slide|rename|relabel|recolou?r|colou?r|edit|change|update) (?!to\\b)' +
+    '|(?:set|make) (?!(?:me )?(?:a|an|another|one more|new)\\b))' +
+    "(?:(?:the|this|that|my|these|those|all(?: (?:of )?the)?|every|each) )?(?:[\\w'-]+ ){0,2}?markers?\\b(?! tracks?\\b)");
+  const MARKER_EDIT_REPLY = "I can add a marker or go to one, but I can't move, rename, recolour or delete markers yet. Please do that in REAPER for now.";
+  // Any other sentence asks for a new marker only with an adding word near "marker"
+  // ("let's drop a marker here", "i want a marker here", "new marker", "marker here").
+  const MARKER_ADD_ANYWHERE_RE = /\b(?:add|drop|place|put|insert|create|want|need|new)\b(?: [\w'-]+){0,2}? (?:marker|bookmark)\b(?! tracks?\b)|^(?:a )?(?:new )?marker(?: here)?$|\bmarker (?:here|(?:at|on) bar ?\d+)\b/;
   const MARKER_BOOKMARK_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}bookmark\\b`);
   const MARKER_GOTO_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?marker \\S`);
   const MARKER_SECTION_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?(?:the )?(?:${MARKER_SECTIONS})(?: \\d+)?$`);
@@ -546,6 +564,7 @@ window.SessionPilot.VoiceRouter = (() => {
   const MARKER_OTHER_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}region\\b|(?:rename|name|call) (?:(?:the|this|that|my|a) )?(?:last |next )?(?:marker|region)\\b(?! tracks?\\b))`);
   function markerLead(text) {
     if (MARKER_INSERT_LEAD_RE.test(text)) return 'insert';
+    if (MARKER_EDIT_RE.test(text)) return 'edit';
     if (MARKER_BOOKMARK_LEAD_RE.test(text)) return 'bookmark';
     if (MARKER_GOTO_LEAD_RE.test(text)) return 'goto';
     if (MARKER_SECTION_LEAD_RE.test(text)) return 'section';
@@ -731,6 +750,9 @@ window.SessionPilot.VoiceRouter = (() => {
         pending: makePendingAction('insertMarker', marker.bar ? { name: marker.name, bar: marker.bar } : { name: marker.name }, `Insert marker "${marker.name}"${where}`),
         successMessage: `Inserted marker "${marker.name}"${where}.`
       };
+    }
+    if (lead === 'edit') {
+      return { kind: 'handled', reply: MARKER_EDIT_REPLY };
     }
     if (lead === 'bookmark') {
       const markerName = extractMarkerName(transcript);
@@ -990,19 +1012,23 @@ window.SessionPilot.VoiceRouter = (() => {
       }
     }
 
-    if (/\b(marker|bookmark)\b/.test(text)) {
-      const markerName = extractMarkerName(transcript);
+    if (MARKER_ADD_ANYWHERE_RE.test(text)) {
+      // Read like a typed request: "let's drop a marker here" is a marker "Marker", not "here".
+      const marker = markerRequest(transcript);
+      const where = marker.bar ? ` at bar ${marker.bar}` : '';
       return {
         kind: 'execute',
-        pending: makePendingAction('insertMarker', { name: markerName }, `Insert marker "${markerName}"`),
-        successMessage: `Inserted marker "${markerName}".`
+        pending: makePendingAction('insertMarker', marker.bar ? { name: marker.name, bar: marker.bar } : { name: marker.name }, `Insert marker "${marker.name}"${where}`),
+        successMessage: `Inserted marker "${marker.name}"${where}.`
       };
     }
 
     if (/^(create|add|new)\b/.test(text) && /\btrack\b/.test(text)) {
       // "create a MIDI track", "add an instrument track with ReaSynth": the server
       // makes the right kind of track; here it would become a plain audio track.
-      if (/\b(midi|instrument|synth)\b/.test(text)) {
+      // "add a marker track": not a marker, and not a nameless new track either; the
+      // server answers the same way as when it is typed.
+      if (/\b(midi|instrument|synth)\b/.test(text) || /\bmarker tracks?\b/.test(text)) {
         return { kind: 'fallback' };
       }
       const trackName = extractTrackNameForCreate(transcript);

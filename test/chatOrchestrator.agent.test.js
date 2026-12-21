@@ -838,19 +838,69 @@ test('a typed marker request names a marker, whatever track or command words the
   assert.strictEqual(intent('go to marker punch in'), 'goto_marker');
   assert.strictEqual(intent('jump to marker mute the bass'), 'goto_marker');
   // A region, or a marker's new name: nothing the rules can do, and never a track command.
-  for (const said of ['add a region called mute the bass', 'add region drums solo', 'rename marker 2 to mute the bass',
+  for (const said of ['add a region called mute the bass', 'add region drums solo',
     'name the marker solo the lead vocal', 'call the region arm the lead vocal']) {
     assert.strictEqual(aiOrchestrator.classifyIntent(said), null, said);
     assert.strictEqual(((await say(said)).proposedActions || []).length, 0, said);
   }
+  assert.strictEqual(intent('rename marker 2 to mute the bass'), 'marker_edit');
   // Untouched: track commands, a question, a negative, a track really called "Marker".
   assert.strictEqual(intent('solo the guitar'), 'solo_track');
   assert.strictEqual(intent('mute the marker track'), 'mute_track');
   assert.strictEqual(intent('rename marker track to Cues'), 'rename_track');
-  assert.strictEqual(intent('delete marker 3'), 'insert_marker'); // as before this rule
+  assert.strictEqual(intent('delete marker 3'), 'marker_edit');
   assert.strictEqual(aiOrchestrator.classifyIntent("don't add a marker called solo"), null);
   assert.notStrictEqual(intent('should I add a marker called solo?'), 'insert_marker');
   assert.strictEqual((await say('solo the lead vocal')).proposedActions[0].type, 'soloTrack');
+});
+
+test('a typed change to an existing marker never adds a marker; adding words still do', async () => {
+  await userProfile.updateField('assistantMode', 'default');
+  markIntakeComplete('s-r76a');
+  const bridge = new MockBridge();
+  const before = (await bridge.getMarkersAndRegions()).data.markers.length;
+  const say = (said) => orchestrator.processMessage(bridge, said, { sessionId: 's-r76a' });
+  for (const said of ['delete marker 3', 'remove the last marker', 'delete the chorus marker', 'move marker 2 to bar 40',
+    'move the chorus marker to bar 40', 'make marker 2 red', 'set marker 3 to chorus', 'clear all markers',
+    'remove all the markers', 'delete every marker', 'rename marker 2 to outro', 'change marker 2 to bridge',
+    'color marker 1 blue', 'please get rid of that marker']) {
+    const r = await say(said);
+    assert.strictEqual((r.proposedActions || []).length, 0, said);
+    assert.match(r.message, /can't move, rename, recolour or delete markers yet/, said);
+  }
+  // "add a marker track" and "move to marker 2" add no marker either.
+  for (const said of ['add a marker track', 'move to marker 2']) {
+    assert.ok(!((await say(said)).proposedActions || []).some((a) => a.type === 'insertMarker'), said);
+  }
+  for (const [said, args] of [['add a marker', { name: 'Marker' }], ['drop a marker', { name: 'Marker' }],
+    ['marker here', { name: 'Marker' }], ["let's drop a marker here", { name: 'Marker' }],
+    ['i want a marker here', { name: 'Marker' }], ['new marker', { name: 'Marker' }], ['marker', { name: 'Marker' }],
+    ['make a new marker', { name: 'Marker' }], ['set a marker at bar 5', { name: 'Marker', bar: 5 }],
+    ['make a marker called hook', { name: 'hook' }]]) {
+    const r = await say(said);
+    assert.strictEqual(r.proposedActions[0].type, 'insertMarker', said);
+    assert.deepStrictEqual(r.proposedActions[0].args, args, said);
+  }
+  assert.strictEqual((await bridge.getMarkersAndRegions()).data.markers.length, before);
+});
+
+test('a track command while REAPER is not answering says so at once, not "select a track first"', async () => {
+  const aiOrchestrator = require('../server/services/aiOrchestrator');
+  const bridge = new MockBridge();
+  let selectedReads = 0;
+  bridge.listTracks = async () => ({ ok: false, data: null, warnings: [], errors: ['Command timed out after 5000ms: listTracks.'] });
+  bridge.getSelectedTrack = async () => { selectedReads += 1; return { ok: false, data: null, errors: ['Command timed out after 5000ms: getSelectedTrack.'] }; };
+  for (const said of ['mute the drums bus', 'solo the bass synth', 'arm the lead vocal', 'turn up the adlibs',
+    'pan the bass synth left', 'duplicate guitar l', 'rename guitar l to Rhythm']) {
+    const r = await aiOrchestrator.processMessage(bridge, said);
+    assert.strictEqual((r.proposedActions || []).length, 0, said);
+    assert.match(r.message, /^REAPER isn't answering, so nothing was changed\./, said);
+  }
+  assert.strictEqual(selectedReads, 0);
+  // A list REAPER answered but with no tracks still gets the usual reply.
+  bridge.listTracks = async () => ({ ok: true, data: [] });
+  bridge.getSelectedTrack = async () => ({ ok: true, data: null });
+  assert.match((await aiOrchestrator.processMessage(bridge, 'mute')).message, /^Select the track you want to mute/);
 });
 
 test('a marker at a bar is a marker there; a loop with no bars asks for them', async () => {
@@ -941,6 +991,14 @@ test('AI mode: one workflow runs as that workflow; in a longer plan it stays one
   // None of a workflow's preview-only step types leak into the plan.
   assert.ok(!mixed.proposedActions.some((a) => a.type === 'createSend'));
   await userProfile.updateField('assistantMode', 'default');
+});
+
+test('a cut-off or unreadable Claude reply is not called "could not be reached"', () => {
+  const { claudeFailureCause } = orchestrator;
+  assert.strictEqual(claudeFailureCause(new SyntaxError('Unexpected end of JSON input')), 'Claude\'s reply could not be read. Try again shortly');
+  assert.strictEqual(claudeFailureCause(new Error('Could not parse response JSON')), 'Claude\'s reply could not be read. Try again shortly');
+  assert.strictEqual(claudeFailureCause(new Error('getaddrinfo ENOTFOUND api.anthropic.com')), 'Claude could not be reached');
+  assert.strictEqual(claudeFailureCause(Object.assign(new Error('overloaded'), { status: 529 })), 'Claude is overloaded or having an outage. Try again shortly');
 });
 
 test('Claude requests time out after 150 seconds with one retry', () => {

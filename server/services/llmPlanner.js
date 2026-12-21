@@ -132,6 +132,25 @@ function parsePreRollBeats(message) {
   return parseInt(match[1] || match[2], 10);
 }
 
+// "Verse (bars 9-25), Chorus (from bar 48)": each section once (a region and the
+// marker it starts at often share a name and bar), and no "null" for an open end.
+function describeSections(sections) {
+  const seen = new Set();
+  const out = [];
+  for (const s of Array.isArray(sections) ? sections : []) {
+    if (!s || !s.name) continue;
+    const key = `${String(s.name).toLowerCase()}|${s.startBar}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const hasStart = Number.isFinite(s.startBar);
+    const hasEnd = Number.isFinite(s.endBar);
+    if (hasStart && hasEnd) out.push(`${s.name} (bars ${s.startBar}-${s.endBar})`);
+    else if (hasStart) out.push(`${s.name} (from bar ${s.startBar})`);
+    else out.push(s.name);
+  }
+  return out.join(', ');
+}
+
 function describeLastPlan(plan) {
   if (!plan) return 'that action';
   if (plan.kind === PLAN_KINDS.WORKFLOW && plan.workflow) {
@@ -292,9 +311,7 @@ async function planWithLLM(message, context, sessionId = 'default') {
 
   const tracks = (context.tracks || []).map(t => t.name).join(', ');
   const selectedTrack = context.selectedTrack ? context.selectedTrack.name : 'none';
-  const sections = (context.sections || [])
-    .map(s => `${s.name} (bars ${s.startBar}-${s.endBar})`)
-    .join(', ');
+  const sections = describeSections(context.sections);
   const session = context.session || {};
 
   const profileSummary = userProfileService.summarize(context.userProfile);
@@ -395,9 +412,7 @@ async function planAdvisor({ message, context, sessionId = 'default' }) {
 
   const tracks = (context.tracks || []).map(t => t.name).join(', ');
   const selectedTrack = context.selectedTrack ? context.selectedTrack.name : 'none';
-  const sections = (context.sections || [])
-    .map(s => `${s.name} (bars ${s.startBar}-${s.endBar})`)
-    .join(', ');
+  const sections = describeSections(context.sections);
   const session = context.session || {};
   const transport = context.transport || { state: 'stopped' };
   const recording = context.recording || { armedTrackCount: 0, totalTakeCount: 0 };
@@ -445,6 +460,7 @@ function takeLastLlmError(sessionId = 'default') {
 }
 
 module.exports = {
+  describeSections,
   plan,
   planAdvisor,
   responseText,

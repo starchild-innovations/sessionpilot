@@ -289,6 +289,10 @@ function claudeFailureCause(err) {
   if (status === 429) return 'Claude is rate-limiting requests. Try again shortly';
   if (status >= 500) return 'Claude is overloaded or having an outage. Try again shortly';
   if (isClaudeTimeout(err)) return 'Claude did not answer in time. Try again shortly';
+  // A reply that arrived but was cut off or was not JSON: Claude was reached.
+  if ((err && err.name === 'SyntaxError') || /\bJSON\b|Unexpected (?:token|end of)/i.test(text)) {
+    return 'Claude\'s reply could not be read. Try again shortly';
+  }
   return 'Claude could not be reached';
 }
 
@@ -304,6 +308,8 @@ function describePlannerFailure(err) {
 }
 
 module.exports = {
+  claudeFailureCause,
+
   async processMessage(sessionBridge, message, options = {}) {
     const sessionId = options.sessionId || 'default';
     // A later part of "select the bass then mute it" reads the session as the steps

@@ -150,6 +150,32 @@ test('a very large session leaves tracks off the end with a note, never mid-text
   assert.ok(JSON.parse(list).notShown.items > 0);
 });
 
+test('a big session with many takes and armed tracks still sends tracks, markers and sections', async () => {
+  const { buildSessionContext } = require('../server/services/contextBuilder');
+  const { fitToolResult, RESULT_LIMIT } = require('../server/services/agentToolResult');
+  for (const [count, armed] of [[140, 0], [150, 16], [400, 0], [600, 300]]) {
+    const bridge = new MockBridge();
+    const withTakes = bridge._tracks.find((t) => Array.isArray(t.takes) && t.takes.length);
+    for (let n = bridge._tracks.length; n < count; n++) {
+      bridge._tracks.push({ ...withTakes, id: `track_${n + 1}`, index: n, name: `Perc ${n + 1}`, isSelected: false, isArmed: n < armed + 8 });
+    }
+    for (const t of bridge._tracks) Object.assign(t, { color: '#888888', peakL: 0.12, peakR: 0.65 });
+    const text = fitToolResult(await buildSessionContext(bridge));
+    assert.ok(text.length <= RESULT_LIMIT, `${count}: ${text.length}`);
+    const state = JSON.parse(text);
+    assert.ok(state.tracks.length >= 20, `${count}: kept ${state.tracks.length} tracks`);
+    assert.strictEqual(state.notShown.tracks, count - state.tracks.length, String(count));
+    assert.match(state.note, /more tracks not shown/);
+    assert.strictEqual(state.markers.length, 3, String(count));
+    assert.ok(state.sections.length > 0, String(count));
+    // The recording summary keeps its counts and the first few names.
+    assert.strictEqual(state.recording.tracksWithTakes.length, 10);
+    assert.ok(state.recording.tracksWithTakesNotShown > 0);
+    assert.ok(state.recording.totalTakeCount > 0);
+    assert.ok(state.recording.armedTrackCount >= Math.min(armed, count));
+  }
+});
+
 test('paths inside error text do not reach Claude', async () => {
   const luaError = 'C:/Users/some user/AppData/Roaming/REAPER/Scripts/SessionPilotBridge.lua:1588: attempt to index a nil value';
   const bridge = new MockBridge();
@@ -188,14 +214,23 @@ test('scrubText removes paths and leaves ordinary words alone', () => {
     ['render saved to D:/Music/Exports/Song.wav, 3 stems', 'render saved to <path>, 3 stems'],
     ['share \\\\nas\\audio\\takes\\vox.wav failed', 'share <path> failed'],
     ['open ~/Desktop/y.rpp failed', 'open <path> failed'],
-    ['/home/jo/reaper/SessionPilotBridge.lua:12: bad', '<path>:12: bad']
+    ['/home/jo/reaper/SessionPilotBridge.lua:12: bad', '<path>:12: bad'],
+    // Lua shortens a long script path to "...<end of it>" in its errors.
+    ['transport: ...s\\Alice\\Music\\sessionpilot\\reaper\\SessionPilotBridge.lua:812: attempt to index a nil value',
+      'transport: <path>:812: attempt to index a nil value'],
+    ['…ice/Music/sessionpilot/reaper/SessionPilotBridge.lua:40: bad', '<path>:40: bad'],
+    // macOS and Linux drives, with spaces in folder names.
+    ['markers: /Volumes/Studio SSD/Clients/Alice Jones/Song.rpp: cannot read', 'markers: <path>: cannot read'],
+    ['open /mnt/audio drive/takes/vox.wav failed', 'open <path> failed'],
+    ['open /media/alice/USB/Song.rpp failed', 'open <path> failed']
   ];
   for (const [input, want] of cases) assert.strictEqual(scrubText(input), want);
   // Two paths in one sentence may become one mark; neither is sent.
   const two = scrubText('see /Users/jo/Music/x.rpp and ~/Desktop/y.rpp');
   assert.ok(two.startsWith('see <path>') && !/jo|Desktop|Music/.test(two), two);
   for (const keep of ['VST3: Pro-Q 3 (FabFilter)', 'JS: utility/volume', 'Kick/Snare bus', 'starts at 1:30',
-    'A/B vocal', 'https://example.com/home/page', 'Lead Vocal']) {
+    'A/B vocal', 'https://example.com/home/page', 'Lead Vocal', 'bars 4/4', 'mute and/or solo', 'wait... then play',
+    'Loading... 3/4 done']) {
     assert.strictEqual(scrubText(keep), keep);
   }
 });
