@@ -79,12 +79,11 @@ const DIRECT_ACTION_MAP = {
     }),
   createFolderTrack: async (bridge, args) =>
     bridge.createFolderTrack({ name: args.name, color: args.color }),
-  insertMarker: async (bridge, args) =>
-    bridge.insertMarker({
-      name: args.name,
-      position: args.position,
-      bar: args.bar
-    }),
+  insertMarker: async (bridge, args) => {
+    const where = placeArgs(args, 'insertMarker');
+    if (where.error) return refused(where.error);
+    return bridge.insertMarker({ name: args.name, ...where });
+  },
   createRegion: async (bridge, args) =>
     bridge.createRegion({
       name: args.name,
@@ -107,7 +106,11 @@ const DIRECT_ACTION_MAP = {
   stop: async (bridge) => bridge.stop(),
   pause: async (bridge) => bridge.pause(),
   record: async (bridge) => bridge.record(),
-  goToPosition: async (bridge, args) => bridge.goToPosition({ position: args.position, bar: args.bar }),
+  goToPosition: async (bridge, args) => {
+    const where = placeArgs(args, 'goToPosition');
+    if (where.error) return refused(where.error);
+    return bridge.goToPosition(where);
+  },
   goToStart: async (bridge) => bridge.goToStart(),
   goToEnd: async (bridge) => bridge.goToEnd(),
   goToMarker: async (bridge, args) => bridge.goToMarker({ name: args.name }),
@@ -246,6 +249,23 @@ function numberArg(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
   return null;
+}
+
+// A place in the song: a bar (a whole number from 1) or a position in seconds (0 or more).
+// Either may be left out; "abc" or bar -5 is refused instead of being passed on.
+function placeArgs(args, action) {
+  const out = {};
+  if (args.bar !== undefined && args.bar !== null) {
+    const bar = numberArg(args.bar);
+    if (bar === null || bar < 1 || !Number.isInteger(bar)) return { error: `${action} needs a bar number of 1 or more. Nothing was changed.` };
+    out.bar = bar;
+  }
+  if (args.position !== undefined && args.position !== null) {
+    const position = numberArg(args.position);
+    if (position === null || position < 0) return { error: `${action} needs a position in seconds of 0 or more. Nothing was changed.` };
+    out.position = position;
+  }
+  return out;
 }
 
 // The bridge reports problems as errors[]; the page reads `error`. Make sure a

@@ -51,6 +51,8 @@ function watchBridge(bridge) {
   };
 }
 
+const RUNNING_WORKFLOWS = new Set();
+
 module.exports = {
   async previewWorkflow(bridge, workflowName, args = {}) {
     const wf = getWorkflow(workflowName);
@@ -60,9 +62,23 @@ module.exports = {
     return { ok: true, data: result };
   },
 
+  // One run of a workflow at a time: a second "yes" (another tab, a second click)
+  // while it is still running would interleave its steps with the first run's.
   async executeWorkflow(bridge, workflowName, args = {}, options = {}) {
+    if (!getWorkflow(workflowName)) return { ok: false, error: 'Unknown workflow: ' + workflowName };
+    if (RUNNING_WORKFLOWS.has(workflowName)) {
+      return { ok: false, alreadyRunning: true, error: `"${workflowName}" is already running (from another tab or window). Nothing else was started; check the session when it has finished.` };
+    }
+    RUNNING_WORKFLOWS.add(workflowName);
+    try {
+      return await this._executeWorkflow(bridge, workflowName, args, options);
+    } finally {
+      RUNNING_WORKFLOWS.delete(workflowName);
+    }
+  },
+
+  async _executeWorkflow(bridge, workflowName, args = {}, options = {}) {
     const wf = getWorkflow(workflowName);
-    if (!wf) return { ok: false, error: 'Unknown workflow: ' + workflowName };
 
     // Emit start progress
     if (options.onProgress) {

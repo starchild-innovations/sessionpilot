@@ -575,6 +575,28 @@ test('a step follows its track when tracks above it were added, and never runs o
   assert.ok(!(await byPosition()).some((t) => t.name === 'Ads'));
 });
 
+test('typed "cancel" or "yes" while a confirmed proposal is running is answered at once', async () => {
+  await type('organize my tracks');
+  assert.strictEqual(store.pendingActions.context.workflow, 'organizeSessionTracks');
+  const realMove = bridge.moveTrackToFolder.bind(bridge);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  bridge.moveTrackToFolder = async (args) => { await gate; return realMove(args); };
+  element('chat-input').value = 'yes';
+  element('chat-send').handlers.click();
+  for (let i = 0; i < 200 && !SP.PendingActions.isRunning(store.pendingActions); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(SP.PendingActions.isRunning(store.pendingActions), 'the organize run has started');
+  for (const [said, reply] of [['cancel', 'That is already running, so it can\'t be cancelled here.'], ['yes', 'That is already running.']]) {
+    element('chat-input').value = said;
+    element('chat-send').handlers.click();
+    assert.strictEqual(replies().at(-1), reply, said);
+  }
+  release();
+  await SP.Chat.sendMessage('');
+  assert.deepStrictEqual(executed.filter((p) => p.workflow === 'organizeSessionTracks').length, 1, 'organize ran once');
+  assert.match(replies().at(-1), /Moved .* into "Vocals"/);
+});
+
 test('"stop" does not wait behind a reply that is still on its way', async () => {
   await type('arm the lead vocal');
   await type('record');

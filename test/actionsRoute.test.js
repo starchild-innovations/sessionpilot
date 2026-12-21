@@ -68,6 +68,43 @@ test('a rough mix run as a workflow changes the doubles and adlibs, not the sele
   assert.ok(await trackNamed('Vocal Bus'));
 });
 
+test('a bar that is not a bar number is refused, not passed on', async () => {
+  const markers = async () => (await bridge.getMarkersAndRegions()).data.markers.length;
+  const count = await markers();
+  for (const body of [
+    { actionType: 'goToPosition', args: { bar: 'abc' } },
+    { actionType: 'goToPosition', args: { bar: 0 } },
+    { actionType: 'goToPosition', args: { position: -3 } },
+    { actionType: 'insertMarker', args: { name: 'X', bar: -5 } },
+    { actionType: 'insertMarker', args: { name: 'X', bar: 2.5 } }
+  ]) {
+    const r = await api('POST', '/api/actions/execute', body);
+    assert.strictEqual(r.ok, false, JSON.stringify(body));
+    assert.match(r.error, /needs a (?:bar number of 1 or more|position in seconds of 0 or more)\. Nothing was changed\./);
+  }
+  assert.strictEqual(await markers(), count);
+  const go = await api('POST', '/api/actions/execute', { actionType: 'goToPosition', args: { bar: '9' } });
+  assert.strictEqual(go.ok, true);
+  const mark = await api('POST', '/api/actions/execute', { actionType: 'insertMarker', args: { name: 'Hook', bar: 12, position: null } });
+  assert.strictEqual(mark.ok, true);
+  assert.strictEqual(await markers(), count + 1);
+});
+
+test('a workflow that asks first is refused without confirmed:true', async () => {
+  const names = async () => (await bridge.listTracks()).data.map((t) => `${t.name}:${t.parentTrackId || ''}`);
+  const before = await names();
+  const refused = await api('POST', '/api/actions/execute', { workflow: 'organizeSessionTracks', args: {} });
+  assert.strictEqual(refused.ok, false);
+  assert.match(refused.error, /requires confirmation/);
+  assert.deepStrictEqual(await names(), before, 'nothing was organized');
+  // A read-only workflow needs no confirmation.
+  const check = await api('POST', '/api/actions/execute', { workflow: 'preflightCheck', args: {} });
+  assert.doesNotMatch(String(check.error || ''), /requires confirmation/);
+  const listed = workflowService.listWorkflows();
+  assert.strictEqual(listed.find((w) => w.name === 'organizeSessionTracks').requiresConfirmation, true);
+  assert.strictEqual(listed.find((w) => w.name === 'preflightCheck').requiresConfirmation, false);
+});
+
 test('an inherited name such as "constructor" is not an action or a workflow', async () => {
   for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
     const action = await api('POST', '/api/actions/execute', { actionType: name });
@@ -452,6 +489,118 @@ test('"organize tracks" really moves and colours the tracks, and says what it di
   assert.strictEqual(none.ok, false);
   assert.match(none.error, /^No tracks were moved into folders\. Left where they were: "Lead Vocal"/);
   assert.ok((await realList()).data.every((t) => !t.parentTrackId));
+});
+
+test('a result file REAPER is still writing is read again, not taken as a failure', async () => {
+  const JsonQueue = require('../server/bridge/JsonQueueReaperBridge');
+  const dir = fs.mkdtempSync(path.join(tmp, 'q-'));
+  const commandDir = path.join(dir, 'c');
+  const resultDir = path.join(dir, 'r');
+  const queue = new JsonQueue({ commandDir, resultDir, stateFile: path.join(dir, 's.json'), timeoutMs: 2000 });
+  // A stand-in REAPER that writes its reply in two parts, 300 ms apart.
+  const answer = (async () => {
+    for (let i = 0; i < 100; i += 1) {
+      const files = fs.existsSync(commandDir) ? fs.readdirSync(commandDir) : [];
+      if (files.length) {
+        const out = path.join(resultDir, files[0]);
+        const reply = JSON.stringify({ ok: true, data: { trackId: 'track_2', isMuted: true } });
+        fs.writeFileSync(out, reply.slice(0, 20));
+        await new Promise((r) => setTimeout(r, 300));
+        fs.writeFileSync(out, reply);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  })();
+  const result = await queue._sendCommand('muteTrack', { trackId: 'track_2', enabled: true });
+  await answer;
+  assert.strictEqual(result.ok, true, JSON.stringify(result));
+  assert.strictEqual(result.data.isMuted, true);
+
+  // No reply at all: a change says it may still have happened; a read does not.
+  const quiet = new JsonQueue({ commandDir: path.join(dir, 'c2'), resultDir: path.join(dir, 'r2'), stateFile: path.join(dir, 's.json'), timeoutMs: 150 });
+  const change = await quiet._sendCommand('muteTrack', { trackId: 'track_2', enabled: true });
+  assert.strictEqual(change.ok, false);
+  assert.match(change.errors[0], /^Command timed out after 150ms: muteTrack\. REAPER may still have made the change/);
+  const read = await quiet._sendCommand('listTracks', {});
+  assert.strictEqual(read.errors[0], 'Command timed out after 150ms: listTracks.');
+});
+
+test('running Organize again reuses its folders, moves nothing twice and says so', async () => {
+  const b = freshBridge();
+  const first = await workflowService.executeWorkflow(b, 'organizeSessionTracks', {});
+  assert.strictEqual(first.ok, true);
+  const after = (await b.listTracks()).data.map((t) => t.name);
+  // The second run (or a second tab answering "yes") creates and moves nothing.
+  for (let i = 0; i < 2; i += 1) {
+    const again = await workflowService.executeWorkflow(b, 'organizeSessionTracks', {});
+    assert.strictEqual(again.ok, true);
+    assert.strictEqual(again.data.summary, 'Your tracks are already organized; nothing was moved or created. Already in place: 4 tracks in "Vocals" and 4 tracks in "Instruments".');
+    assert.deepStrictEqual(again.data.moved, []);
+    assert.deepStrictEqual((await b.listTracks()).data.map((t) => t.name), after);
+  }
+  // The preview offers nothing to confirm.
+  const preview = await workflowService.previewWorkflow(b, 'organizeSessionTracks', {});
+  assert.strictEqual(preview.data.proposedActions.length, 0);
+  assert.strictEqual(preview.data.requiresConfirmation, false);
+  assert.match(preview.data.summary, /^Your tracks are already organized; there is nothing to move\./);
+
+  // A new track joins the existing folder; nothing else moves and no folder is added.
+  await b.createTrack({ name: 'Harmony Vocal' });
+  const preview2 = await workflowService.previewWorkflow(b, 'organizeSessionTracks', {});
+  assert.deepStrictEqual(preview2.data.proposedActions.map((a) => a.type), ['moveTrackToFolder', 'setTrackColor']);
+  assert.ok(!preview2.data.proposedActions.some((a) => /"(?:Vocals|Instruments)"/.test(a.label)));
+  const third = await workflowService.executeWorkflow(b, 'organizeSessionTracks', {});
+  assert.strictEqual(third.data.summary, 'Moved 1 track into "Vocals" and color-coded them. Already in place: 4 tracks in "Vocals" and 4 tracks in "Instruments".');
+  const list = (await b.listTracks()).data;
+  assert.strictEqual(list.filter((t) => t.name === 'Vocals').length, 1);
+  assert.strictEqual(list.filter((t) => t.name === 'Instruments').length, 1);
+  assert.strictEqual(list.find((t) => t.name === 'Harmony Vocal').parentTrackId, list.find((t) => t.name === 'Vocals').id);
+});
+
+test('a second "yes" while Organize is still running starts nothing', async () => {
+  const b = freshBridge();
+  b._simulateLatency = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const [one, two] = await Promise.all([
+    workflowService.executeWorkflow(b, 'organizeSessionTracks', {}),
+    workflowService.executeWorkflow(b, 'organizeSessionTracks', {})
+  ]);
+  assert.strictEqual(one.ok, true);
+  assert.strictEqual(two.ok, false);
+  assert.strictEqual(two.alreadyRunning, true);
+  assert.match(two.error, /is already running/);
+  const list = (await b.listTracks()).data;
+  assert.strictEqual(list.filter((t) => t.name === 'Vocals').length, 1);
+  // Once it has finished, it can run again (and finds nothing to do).
+  const again = await workflowService.executeWorkflow(b, 'organizeSessionTracks', {});
+  assert.match(again.data.summary, /already organized/);
+});
+
+test('Organize reads folders the way the REAPER script reports them (folder depth only)', async () => {
+  // REAPER gives no parent id: "Vocals" opens a folder (1), "Adlibs" closes it (-1).
+  const tracks = [
+    { id: 'track_0', index: 0, name: 'Vocals', trackType: 'folder', folderDepth: 1 },
+    { id: 'track_1', index: 1, name: 'Lead Vocal', trackType: 'audio', folderDepth: 0 },
+    { id: 'track_2', index: 2, name: 'Adlibs', trackType: 'audio', folderDepth: -1 },
+    { id: 'track_3', index: 3, name: 'Drums', trackType: 'folder', folderDepth: 1 },
+    { id: 'track_4', index: 4, name: 'Kick', trackType: 'audio', folderDepth: -1 },
+    { id: 'track_5', index: 5, name: 'Vocal Double', trackType: 'audio', folderDepth: 0 }
+  ];
+  const calls = [];
+  const fake = {
+    listTracks: async () => ({ ok: true, data: tracks }),
+    createFolderTrack: async (a) => { calls.push(['createFolderTrack', a.name]); return { ok: true }; },
+    setTrackColor: async () => ({ ok: true }),
+    moveTrackToFolder: async (a) => { calls.push(['moveTrackToFolder', a.trackId, a.folderId]); return { ok: true }; }
+  };
+  const preview = await workflowService.previewWorkflow(fake, 'organizeSessionTracks', {});
+  const moves = preview.data.proposedActions.filter((a) => a.type === 'moveTrackToFolder').map((a) => a.label);
+  assert.deepStrictEqual(moves, ['Move "Vocal Double" into Vocals folder', 'Move "Kick" into Instruments folder']);
+  assert.deepStrictEqual(preview.data.proposedActions.filter((a) => a.type === 'createFolderTrack').map((a) => a.args.name), ['Instruments']);
+  await workflowService.executeWorkflow(fake, 'organizeSessionTracks', {});
+  // The existing Vocals folder is reused; only Instruments is made.
+  assert.deepStrictEqual(calls.filter((c) => c[0] === 'createFolderTrack'), [['createFolderTrack', 'Instruments']]);
+  assert.deepStrictEqual(calls.find((c) => c[0] === 'moveTrackToFolder' && c[1] === 'track_5'), ['moveTrackToFolder', 'track_5', 'track_0']);
 });
 
 test('a port that is already in use stops the server with a plain message', async () => {

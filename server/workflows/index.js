@@ -18,9 +18,23 @@ const workflows = {
   exportBounce: require('./exportBounce')
 };
 
+const CONFIRM_FIRST = new Set([
+  'organizeSessionTracks', 'setupLeadDoubleAdlib', 'setupHeadphoneMix', 'compTakes', 'roughMix',
+  'manageFxChain', 'batchRecording', 'exportBounce'
+]);
+
 module.exports = {
   workflows,
   // Own names only: "constructor" and "toString" are not workflows.
   getWorkflow(name) { return typeof name === 'string' && Object.hasOwn(workflows, name) ? workflows[name] : null; },
-  listWorkflows() { return Object.keys(workflows).map(k => ({ name: k, description: workflows[k].description })); }
+  // requiresConfirmation: the workflows whose preview asks before it changes the session.
+  // POST /api/actions/execute refuses these without confirmed:true (the page always sends it
+  // once the user has said yes).
+  listWorkflows() {
+    return Object.keys(workflows).map(k => ({
+      name: k,
+      description: workflows[k].description,
+      requiresConfirmation: CONFIRM_FIRST.has(k)
+    }));
+  }
 };

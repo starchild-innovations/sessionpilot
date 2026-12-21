@@ -86,6 +86,10 @@ class JsonQueueReaperBridge extends ReaperBridge {
     // Poll for result file
     const pollIntervalMs = 100;
     const deadline = Date.now() + this._timeoutMs;
+    // The REAPER script may still be writing the result file when it is read: a
+    // reply that does not parse yet is read again until the deadline, not taken
+    // as REAPER's answer.
+    let unreadable = null;
 
     while (Date.now() < deadline) {
       try {
@@ -107,12 +111,13 @@ class JsonQueueReaperBridge extends ReaperBridge {
           }
         );
       } catch (err) {
-        // File doesn't exist yet - keep polling
-        if (err.code === 'ENOENT') {
+        // File doesn't exist yet, or is only partly written - keep polling
+        if (err.code === 'ENOENT' || err instanceof SyntaxError) {
+          if (err instanceof SyntaxError) unreadable = err;
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
           continue;
         }
-        // Unexpected read/parse error
+        // Unexpected read error
         return this._result(
           false,
           null,
@@ -123,13 +128,21 @@ class JsonQueueReaperBridge extends ReaperBridge {
       }
     }
 
-    // Timed out - clean up command file
+    // Timed out - clean up command file. REAPER may already have picked the
+    // command up, so the change can still have happened: say so.
     await fs.unlink(commandFile).catch(() => {});
+    const isRead = /^(?:get|list|ping)/.test(String(command));
+    let message = `Command timed out after ${this._timeoutMs}ms: ${command}.`;
+    if (unreadable) {
+      await fs.unlink(resultFile).catch(() => {});
+      message += ` REAPER's reply could not be read (${unreadable.message}).`;
+    }
+    if (!isRead) message += ' REAPER may still have made the change, so check the session before trying again.';
     return this._result(
       false,
       null,
       [],
-      [`Command timed out after ${this._timeoutMs}ms: ${command}`],
+      [message],
       { bridgeType: BRIDGE_TYPES.JSON_QUEUE, requestId }
     );
   }

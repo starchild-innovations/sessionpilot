@@ -387,9 +387,23 @@ window.SessionPilot.Chat = (() => {
       return parts.length > 1 ? sendChain(parts) : sendMessage(message, { source: 'text', echoUser: false });
     });
 
+    // "Cancel" or "yes" typed while a confirmed proposal is still running: the queue
+    // is busy with that run, so answer now instead of after it has finished.
+    const current = State().get('pendingActions');
+    const runningReply = () => {
+      if (!(current && PendingActions().isRunning(current))) return false;
+      const reply = window.SessionPilot.VoiceRouter.interpretPendingReply(message, { typed: true });
+      if (reply === 'none') return false;
+      State().addChatMessage('assistant', reply === 'cancel'
+        ? 'That is already running, so it can\'t be cancelled here.'
+        : 'That is already running.');
+      return true;
+    };
+    if (!isStop(message) && runningReply()) return;
+
     // "Stop" never waits behind a reply Claude is still working on.
     const sent = queued > 0 && isStop(message)
-      ? PendingActions().transportRolling().then((rolling) => (rolling ? PendingActions().stopTransport() : answer()))
+      ? PendingActions().transportRolling().then((rolling) => (rolling ? PendingActions().stopTransport() : (runningReply() ? null : answer())))
       : answer();
     // sendMessage has already said so; a "stop" sent on its own has not.
     sent.catch((error) => {
