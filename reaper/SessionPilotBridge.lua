@@ -305,6 +305,20 @@ local function writeFile(path, content)
 end
 
 ---------------------------------------------------------------------------
+-- Utility: write a reply so it appears whole. SessionPilot reads a reply as
+-- soon as its file exists, so it is written to <file>.tmp first and then
+-- renamed into place. If the rename fails, the file is written directly.
+---------------------------------------------------------------------------
+local function writeFileWhole(path, content)
+  local tmp = path .. ".tmp"
+  if not writeFile(tmp, content) then return writeFile(path, content) end
+  os.remove(path)
+  if os.rename(tmp, path) then return true end
+  os.remove(tmp)
+  return writeFile(path, content)
+end
+
+---------------------------------------------------------------------------
 -- Utility: list files in directory
 ---------------------------------------------------------------------------
 local function listFiles(dir)
@@ -1821,7 +1835,7 @@ local function processCommands()
           pcall(writeStateSnapshot) -- the result must go out even if this fails
         end
 
-        writeFile(RESULT_DIR .. cmd.requestId .. ".json", jsonEncode(result))
+        writeFileWhole(RESULT_DIR .. cmd.requestId .. ".json", jsonEncode(result))
       end
       deleteFile(filepath)
     end
