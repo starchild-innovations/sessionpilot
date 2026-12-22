@@ -242,7 +242,7 @@ Method signatures use JSON-schema-friendly argument objects.
 | batchRecording | Playlist-style multi-song recording setup with markers and regions |
 | exportBounce | Start REAPER's render of the mix, stems, or both. Format, sample rate, bit depth, folder and the stems setting come from REAPER's Render window; set them there first |
 
-A workflow runs as a whole when you confirm it, one run at a time: a second "yes" from another tab while it is running starts nothing and says so. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. Running "organize tracks" again reuses the Vocals and Instruments folders and moves only the tracks that are not in them yet; when every track is already in place it says so and changes nothing. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
+A workflow runs as a whole when you confirm it, and only one workflow runs at a time: a "yes" from another tab while one is running starts nothing and says so. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. Running "organize tracks" again reuses the Vocals and Instruments folders and moves only the tracks that are not in them yet; when every track is already in place it says so and changes nothing. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
 
 ## Direct Actions
 

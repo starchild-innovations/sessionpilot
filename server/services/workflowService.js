@@ -62,12 +62,17 @@ module.exports = {
     return { ok: true, data: result };
   },
 
-  // One run of a workflow at a time: a second "yes" (another tab, a second click)
-  // while it is still running would interleave its steps with the first run's.
+  // One workflow run at a time, of any workflow: a second "yes" (another tab, a
+  // second click) while one is still running would interleave its steps with
+  // the first run's in the same REAPER session.
   async executeWorkflow(bridge, workflowName, args = {}, options = {}) {
     if (!getWorkflow(workflowName)) return { ok: false, error: 'Unknown workflow: ' + workflowName };
-    if (RUNNING_WORKFLOWS.has(workflowName)) {
-      return { ok: false, alreadyRunning: true, error: `"${workflowName}" is already running (from another tab or window). Nothing else was started; check the session when it has finished.` };
+    if (RUNNING_WORKFLOWS.size > 0) {
+      const running = [...RUNNING_WORKFLOWS][0];
+      if (running === workflowName) {
+        return { ok: false, alreadyRunning: true, error: `"${workflowName}" is already running (from another tab or window). Nothing else was started; check the session when it has finished.` };
+      }
+      return { ok: false, alreadyRunning: true, error: `"${running}" is still running (from another tab or window). "${workflowName}" was not started; try it again when that has finished.` };
     }
     RUNNING_WORKFLOWS.add(workflowName);
     try {

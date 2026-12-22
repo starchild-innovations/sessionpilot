@@ -502,6 +502,8 @@ test('a result file REAPER is still writing is read again, not taken as a failur
     for (let i = 0; i < 100; i += 1) {
       const files = fs.existsSync(commandDir) ? fs.readdirSync(commandDir) : [];
       if (files.length) {
+        // Read the moment it appears, as the REAPER script does: it is already whole.
+        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(commandDir, files[0]), 'utf8')).command, 'muteTrack');
         const out = path.join(resultDir, files[0]);
         const reply = JSON.stringify({ ok: true, data: { trackId: 'track_2', isMuted: true } });
         fs.writeFileSync(out, reply.slice(0, 20));
@@ -522,6 +524,11 @@ test('a result file REAPER is still writing is read again, not taken as a failur
   const change = await quiet._sendCommand('muteTrack', { trackId: 'track_2', enabled: true });
   assert.strictEqual(change.ok, false);
   assert.match(change.errors[0], /^Command timed out after 150ms: muteTrack\. REAPER may still have made the change/);
+  // Commands are written beside the commands folder and moved in whole (see the
+  // stand-in above, which reads each command the moment it appears); nothing is
+  // left behind after a timeout.
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'outgoing')), []);
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'c2')), []);
   const read = await quiet._sendCommand('listTracks', {});
   assert.strictEqual(read.errors[0], 'Command timed out after 150ms: listTracks.');
 });
@@ -574,6 +581,22 @@ test('a second "yes" while Organize is still running starts nothing', async () =
   // Once it has finished, it can run again (and finds nothing to do).
   const again = await workflowService.executeWorkflow(b, 'organizeSessionTracks', {});
   assert.match(again.data.summary, /already organized/);
+});
+
+test('a different workflow is not started while another one is still running', async () => {
+  const b = freshBridge();
+  b._simulateLatency = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const [one, two] = await Promise.all([
+    workflowService.executeWorkflow(b, 'organizeSessionTracks', {}),
+    workflowService.executeWorkflow(b, 'colorCodeVocals', {})
+  ]);
+  assert.strictEqual(one.ok, true);
+  assert.strictEqual(two.ok, false);
+  assert.strictEqual(two.alreadyRunning, true);
+  assert.match(two.error, /^"organizeSessionTracks" is still running .*"colorCodeVocals" was not started/);
+  // Once the first has finished, the other one runs.
+  const later = await workflowService.executeWorkflow(b, 'colorCodeVocals', {});
+  assert.strictEqual(later.ok, true);
 });
 
 test('Organize reads folders the way the REAPER script reports them (folder depth only)', async () => {

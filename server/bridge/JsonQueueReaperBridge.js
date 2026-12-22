@@ -45,11 +45,32 @@ class JsonQueueReaperBridge extends ReaperBridge {
     try {
       await fs.mkdir(this._commandDir, { recursive: true });
       await fs.mkdir(this._resultDir, { recursive: true });
+      await fs.mkdir(this._outgoingDir(), { recursive: true });
       this._dirsEnsured = true;
     } catch (err) {
       // Ignore errors if dirs already exist
       if (err.code !== 'EEXIST') throw err;
     }
+  }
+
+  // Commands are written next to the commands folder, then moved into it, so
+  // the REAPER script never reads a half-written command (it deletes a command
+  // file it cannot read, and the command would be lost without a reply).
+  _outgoingDir() {
+    return path.join(path.dirname(path.resolve(this._commandDir)), 'outgoing');
+  }
+
+  async _writeCommandWhole(commandFile, content) {
+    const tmp = path.join(this._outgoingDir(), path.basename(commandFile));
+    try {
+      await fs.writeFile(tmp, content);
+      await fs.rename(tmp, commandFile);
+      return;
+    } catch {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+    }
+    // The move was not possible here (for example another drive): write in place.
+    await fs.writeFile(commandFile, content);
   }
 
   /**
@@ -72,7 +93,7 @@ class JsonQueueReaperBridge extends ReaperBridge {
     const resultFile = path.join(this._resultDir, `${requestId}.json`);
 
     try {
-      await fs.writeFile(commandFile, JSON.stringify(commandPayload, null, 2));
+      await this._writeCommandWhole(commandFile, JSON.stringify(commandPayload, null, 2));
     } catch (err) {
       return this._result(
         false,
