@@ -53,7 +53,34 @@ function watchBridge(bridge) {
 
 const RUNNING_WORKFLOWS = new Set();
 
+// The names people see (mostly the Quick Actions button labels), for replies.
+const WORKFLOW_LABELS = {
+  setupLeadVocal: 'New Vocal Track',
+  setupLeadDoubleAdlib: 'Vocal Stack',
+  preparePunchIn: 'Punch-in setup',
+  organizeSessionTracks: 'Organize',
+  colorCodeVocals: 'Color Vocals',
+  diagnoseMonitoringIssue: 'Monitoring check',
+  diagnoseLowInputIssue: 'Low input check',
+  setupHeadphoneMix: 'Cue Mix',
+  compTakes: 'Comp Takes',
+  roughMix: 'Rough Mix',
+  markSongStructure: 'Song Map',
+  sessionNotes: 'Session Notes',
+  preflightCheck: 'Pre-flight',
+  quickPunchLoop: 'Punch Loop',
+  manageFxChain: 'FX Chain',
+  batchRecording: 'Batch Record',
+  exportBounce: 'Export'
+};
+
+function workflowLabel(name) {
+  return Object.hasOwn(WORKFLOW_LABELS, name) ? WORKFLOW_LABELS[name] : String(name);
+}
+
 module.exports = {
+  workflowLabel,
+
   async previewWorkflow(bridge, workflowName, args = {}) {
     const wf = getWorkflow(workflowName);
     if (!wf) return { ok: false, error: 'Unknown workflow: ' + workflowName };
@@ -70,9 +97,9 @@ module.exports = {
     if (RUNNING_WORKFLOWS.size > 0) {
       const running = [...RUNNING_WORKFLOWS][0];
       if (running === workflowName) {
-        return { ok: false, alreadyRunning: true, error: `"${workflowName}" is already running (from another tab or window). Nothing else was started; check the session when it has finished.` };
+        return { ok: false, alreadyRunning: true, error: `"${workflowLabel(workflowName)}" is already running (from another tab or window). Nothing else was started; check the session when it has finished.` };
       }
-      return { ok: false, alreadyRunning: true, error: `"${running}" is still running (from another tab or window). "${workflowName}" was not started; try it again when that has finished.` };
+      return { ok: false, alreadyRunning: true, error: `"${workflowLabel(running)}" is still running (from another tab or window). "${workflowLabel(workflowName)}" was not started; try it again when that has finished.` };
     }
     RUNNING_WORKFLOWS.add(workflowName);
     try {

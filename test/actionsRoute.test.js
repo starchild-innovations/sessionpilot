@@ -593,10 +593,47 @@ test('a different workflow is not started while another one is still running', a
   assert.strictEqual(one.ok, true);
   assert.strictEqual(two.ok, false);
   assert.strictEqual(two.alreadyRunning, true);
-  assert.match(two.error, /^"organizeSessionTracks" is still running .*"colorCodeVocals" was not started/);
+  assert.match(two.error, /^"Organize" is still running .*"Color Vocals" was not started/);
   // Once the first has finished, the other one runs.
   const later = await workflowService.executeWorkflow(b, 'colorCodeVocals', {});
   assert.strictEqual(later.ok, true);
+});
+
+test('a workflow refused because another is running is not broadcast as done to the other tabs', async () => {
+  const b = freshBridge();
+  b._simulateLatency = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const sent = [];
+  const app = express();
+  app.use(express.json());
+  app.set('wsBroadcast', (type, data) => sent.push({ type, data }));
+  app.use(require('../server/routes/actions')(b));
+  const srv = http.createServer(app);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${srv.address().port}/api/actions/execute`;
+  const post = (workflow) => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workflow, args: {}, confirmed: true })
+  }).then((r) => r.json());
+  try {
+    const first = post('organizeSessionTracks');
+    // Wait until the first run has started before asking for the second.
+    for (let i = 0; i < 200 && !sent.some((m) => m.type === 'workflow_progress'); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const two = await post('colorCodeVocals');
+    assert.strictEqual(two.ok, false);
+    assert.match(two.error, /"Organize" is still running/);
+    assert.ok(!sent.some((m) => m.type === 'action_executed'), 'the refusal must not be broadcast');
+    const one = await first;
+    assert.strictEqual(one.ok, true);
+    const done = sent.filter((m) => m.type === 'action_executed');
+    assert.strictEqual(done.length, 1);
+    assert.strictEqual(done[0].data.workflow, 'organizeSessionTracks');
+    assert.strictEqual(done[0].data.status, undefined);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });
 
 test('Organize reads folders the way the REAPER script reports them (folder depth only)', async () => {

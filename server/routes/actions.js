@@ -418,9 +418,13 @@ module.exports = function createActionRoutes(bridge) {
 
         const result = await workflowService.executeWorkflow(bridge, workflow, args, { onProgress });
 
-        // Broadcast action event if websocket is available
-        if (broadcast) {
-          broadcast('action_executed', { workflow, args, result: result.data });
+        // Tell every open tab the run ended. A refusal because another run is
+        // still going is not an ending: broadcasting it would clear that run's
+        // progress and log a success in every tab. A failed run is logged as one.
+        if (broadcast && !result.alreadyRunning) {
+          broadcast('action_executed', result.ok
+            ? { workflow, args, result: result.data }
+            : { workflow, args, result: result.data, status: 'error', label: workflowService.workflowLabel(workflow) + ' did not complete' });
         }
 
         return res.json(withErrorMessage(result));
@@ -448,7 +452,9 @@ module.exports = function createActionRoutes(bridge) {
         // Broadcast action event if websocket is available
         const broadcast = req.app.get('wsBroadcast');
         if (broadcast) {
-          broadcast('action_executed', { actionType, args, result });
+          broadcast('action_executed', result && result.ok === false
+            ? { actionType, args, result, status: 'error', label: 'Action not completed' }
+            : { actionType, args, result });
         }
 
         return res.json(result);

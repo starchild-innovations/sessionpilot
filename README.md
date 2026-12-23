@@ -147,7 +147,7 @@ npm test
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `USE_REAL_BRIDGE` | `0` | Set to `1` to use the JSON queue bridge with a real REAPER instance |
-| `REAPER_BRIDGE_DIR` | `./reaper_bridge` | Path to the bridge directory (commands/results/state.json) |
+| `REAPER_BRIDGE_DIR` | `./reaper_bridge` | Path to the bridge directory (commands/, results/, state.json; SessionPilot writes each command into outgoing/ first and moves it into commands/) |
 | `ANTHROPIC_API_KEY` | (none) | Optional for Default mode (enables Claude LLM fallback and AI session advisor). **Required for AI Engineer mode** — see [Assistant Modes](#assistant-modes). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Claude model for every request (planner, advisor and AI Engineer mode) |
 | `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default): built-in planners first, then Claude for messages they cannot place. `heuristic-only`: built-in planners only, no LLM in Default mode. `off`: no planners at all, only direct commands and workflows. AI Engineer mode always uses Claude when a key is set; switch back to Default mode to keep requests local. |
