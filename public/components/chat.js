@@ -92,6 +92,8 @@ window.SessionPilot.Chat = (() => {
   }
 
   const WAITING_HINT = 'Nothing has run yet. Use the buttons below, or type "yes" or "cancel".';
+  // After a check, which has run, what waits is the change it offers.
+  const OFFER_HINT = 'Nothing has been changed. To make the change below, use the buttons or type "yes" or "cancel".';
 
   /**
    * A typed "yes" or "cancel" answers the proposal on screen. Returns false when
@@ -164,7 +166,7 @@ window.SessionPilot.Chat = (() => {
         const waits = typed && !inChain && !instant && !options.autoExecuteSafeActions && proposedActions.length > 0;
 
         if (!instant) {
-          State().addChatMessage('assistant', waits ? `${assistantMsg}\n\n${WAITING_HINT}` : assistantMsg, {
+          State().addChatMessage('assistant', waits ? `${assistantMsg}\n\n${context.check ? OFFER_HINT : WAITING_HINT}` : assistantMsg, {
             actions: proposedActions,
             route: responseRoute
           });

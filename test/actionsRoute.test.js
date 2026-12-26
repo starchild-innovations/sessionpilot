@@ -720,3 +720,138 @@ test('export says REAPER\'s own render settings are used, and a slow render is n
   assert.strictEqual(slow.ok, false);
   assert.match(slow.errors[0], /can still be running/);
 });
+
+test('comping lists the takes and claims nothing else; choosing one makes it play', async () => {
+  const b = freshBridge();
+  const calls = [];
+  const realSet = b.setActiveTake.bind(b);
+  b.setActiveTake = async (args) => { calls.push(args); return realSet(args); };
+  const shown = await workflowService.previewWorkflow(b, 'compTakes', {});
+  assert.deepStrictEqual(shown.data.proposedActions, []);
+  const listed = await workflowService.executeWorkflow(b, 'compTakes', {});
+  assert.match(listed.data.summary, /^3 takes found on "Lead Vocal": 1\. "Take 1" \(playing now\), 2\. "Take 2", 3\. "Take 3"\./);
+  assert.match(listed.data.summary, /Nothing was changed\.$/);
+  assert.deepStrictEqual(calls, []);
+
+  const chosen = await workflowService.executeWorkflow(b, 'compTakes', { activeTakeIndex: 1 });
+  assert.strictEqual(chosen.data.summary, 'Take 2, "Take 2", now plays on "Lead Vocal".');
+  assert.strictEqual((await b.listTakes({ trackId: calls[0].trackId })).data.takes[1].isActive, true);
+  const missing = await workflowService.previewWorkflow(b, 'compTakes', { activeTakeIndex: 7 });
+  assert.match(missing.data.summary, /has no take number 8, so nothing was changed/);
+
+  // In REAPER the takes of several items come as one list; the item and its own take are sent.
+  b.listTakes = async () => ({ ok: true, data: { takes: [{ name: 'a', index: 0, itemIndex: 0 }, { name: 'b', index: 0, itemIndex: 1 }, { name: 'c', index: 1, itemIndex: 1 }] } });
+  b.setActiveTake = async (args) => { calls.push(args); return { ok: true, data: {} }; };
+  await workflowService.executeWorkflow(b, 'compTakes', { activeTakeIndex: 2 });
+  assert.deepStrictEqual([calls.at(-1).itemIndex, calls.at(-1).takeIndex], [1, 1]);
+});
+
+test('a rough mix says what it changed, and a second one adds no second send', async () => {
+  const b = freshBridge();
+  const first = await workflowService.executeWorkflow(b, 'roughMix', {});
+  assert.match(first.data.summary, /"Vocal Double L" panned 60% left/);
+  assert.match(first.data.summary, /Created "Vocal Bus" with a send from "Lead Vocal"/);
+  assert.strictEqual(b._sends.length, 4);
+  const again = await workflowService.executeWorkflow(b, 'roughMix', {});
+  assert.strictEqual(b._sends.length, 4);
+  assert.match(again.data.summary, /already there, so I add no sends/);
+  const plan = await workflowService.previewWorkflow(b, 'roughMix', {});
+  assert.ok(!plan.data.proposedActions.some((a) => a.type === 'createSend' || a.type === 'createTrack'));
+
+  const few = freshBridge();
+  few._tracks = few._tracks.filter((t) => t.name === 'Lead Vocal');
+  const some = await workflowService.executeWorkflow(few, 'roughMix', {});
+  assert.match(some.data.summary, /Not found, so skipped: Double L, Double R and Adlib\.$/);
+  assert.doesNotMatch(some.data.summary, /panned|70%/);
+
+  const none = freshBridge();
+  none._tracks = none._tracks.filter((t) => !/vocal|adlib/i.test(t.name));
+  const count = none._tracks.length;
+  const nothing = await workflowService.executeWorkflow(none, 'roughMix', {});
+  assert.strictEqual(nothing.ok, false);
+  assert.match(nothing.error, /this session has none\. Nothing was changed\./);
+  assert.strictEqual(none._tracks.length, count, 'no bus is made for nothing');
+});
+
+test('a plugin REAPER could not load is not reported as done', async () => {
+  const real = bridge.createMidiTrack;
+  bridge.createMidiTrack = async (args) => { const made = await real(args); return { ...made, data: { ...made.data, fxNames: [] } }; };
+  try {
+    const r = await api('POST', '/api/actions/execute', { actionType: 'createMidiTrack', args: { name: 'Keys', instrument: 'Kontakt' } });
+    assert.strictEqual(r.ok, false);
+    assert.match(r.error, /The track "Keys" was created, but REAPER did not load a plugin called "Kontakt"/);
+    const plain = await api('POST', '/api/actions/execute', { actionType: 'createMidiTrack', args: { name: 'Pads' } });
+    assert.strictEqual(plain.ok, true, 'a MIDI track without an instrument is fine');
+  } finally {
+    bridge.createMidiTrack = real;
+  }
+  const synth = await api('POST', '/api/actions/execute', { actionType: 'createMidiTrack', args: { name: 'Synth', instrument: 'ReaSynth' } });
+  assert.strictEqual(synth.ok, true);
+});
+
+test('a punch loop claims a pre-roll only when it was confirmed, and leaves crossfades alone', async () => {
+  const run = async (reply) => {
+    const b = freshBridge();
+    const called = [];
+    if (reply) b.enablePreRoll = async () => reply;
+    b.setAutoFade = async () => { called.push('setAutoFade'); return { ok: true, data: {} }; };
+    const result = await workflowService.executeWorkflow(b, 'quickPunchLoop', { startBar: 8, endBar: 16 });
+    assert.deepStrictEqual(called, []);
+    return result;
+  };
+  const on = await run(null);
+  assert.match(on.data.summary, /"Lead Vocal" is armed with monitoring on, and a 4-beat pre-roll is set/);
+  // An older REAPER script says "ok" without having looked; a newer one says it was refused.
+  for (const reply of [{ ok: true, data: { preRollEnabled: true, preRollBeats: 4 } }, { ok: false, errors: ['REAPER did not accept the pre-roll setting'] }]) {
+    const off = await run(reply);
+    assert.strictEqual(off.ok, true, off.error);
+    assert.match(off.data.summary, /Pre-roll was not set/);
+    assert.doesNotMatch(off.data.summary, /pre-roll is set/);
+  }
+  // REAPER going away is still a failure, also at a step the workflow can do without.
+  const gone = await run({ ok: false, errors: ['Command timed out after 5000ms: enablePreRoll'] });
+  assert.strictEqual(gone.ok, false);
+  assert.match(gone.error, /REAPER stopped answering at "enablePreRoll"/);
+  const preview = await workflowService.previewWorkflow(freshBridge(), 'quickPunchLoop', { startBar: 8, endBar: 16 });
+  assert.doesNotMatch(JSON.stringify(preview.data), /crossfade/i);
+});
+
+test('while recording, nothing on a track is deleted or replaced', async () => {
+  const lead = await trackNamed('Lead Vocal');
+  await bridge.armTrack({ trackId: lead.id });
+  assert.strictEqual((await bridge.record()).ok, true);
+  try {
+    const plugins = async () => (await trackNamed('Lead Vocal')).fxNames.join();
+    const before = await plugins();
+    for (const body of [
+      { actionType: 'removeFx', args: { trackId: lead.id, fxIndex: 0 } },
+      { actionType: 'setFxPreset', args: { trackId: lead.id, fxIndex: 0, presetName: 'Loud' } },
+      { actionType: 'loadTrackTemplate', args: { trackId: lead.id, templateName: 'Lead Vocal Starter' } },
+      { workflow: 'manageFxChain', args: { trackId: lead.id, removeFxIndex: 0 }, confirmed: true }
+    ]) {
+      const r = await api('POST', '/api/actions/execute', body);
+      assert.strictEqual(r.ok, false, JSON.stringify(body));
+      assert.match(r.error, /while recording\. Stop recording first\./);
+    }
+    assert.strictEqual(await plugins(), before);
+    const listed = await api('POST', '/api/actions/execute', { workflow: 'manageFxChain', args: { trackId: lead.id }, confirmed: true });
+    assert.strictEqual(listed.ok, true, 'listing plugins is fine');
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test('a MIDI input counts as an input in the checks', async () => {
+  const b = freshBridge();
+  b._tracks.forEach((t) => { t.isArmed = false; t.isSelected = false; });
+  const made = (await b.createMidiTrack({ name: 'Keys' })).data;
+  await b.armTrack({ trackId: made.id });
+  const checked = await workflowService.executeWorkflow(b, 'preflightCheck', {});
+  assert.doesNotMatch(checked.data.summary, /missing input/);
+  const heard = await workflowService.executeWorkflow(b, 'diagnoseMonitoringIssue', {});
+  assert.doesNotMatch(heard.data.summary, /no input assigned/);
+  const { analyzeSession } = require('../server/services/sessionHealthCheck');
+  const track = (await b.listTracks()).data.find((t) => t.name === 'Keys');
+  const { warnings } = analyzeSession({ tracks: [track], recording: { armedTracks: [track], armedTrackCount: 1 } });
+  assert.ok(!warnings.some((w) => w.id === 'no_input_label_armed'));
+});

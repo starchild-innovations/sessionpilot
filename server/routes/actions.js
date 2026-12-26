@@ -4,15 +4,22 @@
 const workflowService = require('../services/workflowService');
 const templateService = require('../services/templateService');
 const actionLog = require('../services/actionLog');
+const { findPlace } = require('../services/markerFinder');
 
-// Actions/workflows that should be blocked while transport is recording
+// Actions/workflows that should be blocked while transport is recording: renders, the ones
+// that move or rebalance many tracks, and the ones that delete or replace what is on a track.
 const BLOCKED_WHILE_RECORDING = new Set([
   'organizeSessionTracks', 'renderProject', 'renderStems', 'exportBounce',
   'batchRecording', 'roughMix'
 ]);
 const BLOCKED_ACTION_TYPES_WHILE_RECORDING = new Set([
-  'renderProject', 'renderStems'
+  'renderProject', 'renderStems', 'removeFx', 'setFxPreset', 'loadTrackTemplate'
 ]);
+// "FX Chain" also lists plugins, which is fine at any time; removing one is not.
+function blockedWorkflow(workflow, args) {
+  return BLOCKED_WHILE_RECORDING.has(workflow)
+    || (workflow === 'manageFxChain' && args.removeFxIndex !== undefined && args.removeFxIndex !== null);
+}
 
 async function resolveTrackId(bridge, args = {}) {
   if (args.trackId) return args.trackId;
@@ -113,7 +120,17 @@ const DIRECT_ACTION_MAP = {
   },
   goToStart: async (bridge) => bridge.goToStart(),
   goToEnd: async (bridge) => bridge.goToEnd(),
-  goToMarker: async (bridge, args) => bridge.goToMarker({ name: args.name }),
+  // The place is picked here, by the closest name: the REAPER script takes the first name
+  // that holds the word, so "chorus" stopped at the Pre-Chorus.
+  goToMarker: async (bridge, args) => {
+    const places = await bridge.getMarkersAndRegions();
+    if (!places || places.ok === false) return places || refused('The markers could not be read. The cursor was not moved.');
+    const place = findPlace(args.name, places.data || {});
+    if (!place) return refused(`No marker or region found matching "${args.name || ''}"`);
+    const moved = await bridge.goToPosition({ position: place.position });
+    if (!moved || moved.ok === false) return moved || refused('REAPER did not move the cursor.');
+    return { ...moved, data: { ...(moved.data || {}), ...place, summary: `Went to "${place.name}".` } };
+  },
   setTrackVolume: async (bridge, args) => {
     // A missing or non-numeric volume ("loud") must not become 0 and silence the track.
     const volume = numberArg(args.volume);
@@ -167,14 +184,23 @@ const DIRECT_ACTION_MAP = {
       presetName: args.presetName
     }),
   // MIDI / instrument tracks
-  createMidiTrack: async (bridge, args) =>
-    bridge.createMidiTrack({
+  createMidiTrack: async (bridge, args) => {
+    const made = await bridge.createMidiTrack({
       name: args.name,
       color: args.color,
       insertIndex: args.insertIndex,
       midiChannel: args.midiChannel,
       instrument: args.instrument
-    }),
+    });
+    // REAPER adds the track even when it can't find the plugin; the new track's own plugin
+    // list tells.
+    const plugins = made && made.ok !== false && made.data && made.data.fxNames;
+    if (args.instrument && Array.isArray(plugins) && plugins.length === 0) {
+      const error = `The track "${made.data.name || args.name || 'MIDI Track'}" was created, but REAPER did not load a plugin called "${args.instrument}", so it has no instrument. Add one in REAPER, or undo.`;
+      return { ...made, ok: false, errors: [error], error };
+    }
+    return made;
+  },
   // MIDI composition
   insertMidiNotes: async (bridge, args) =>
     bridge.insertMidiNotes({
@@ -394,7 +420,7 @@ module.exports = function createActionRoutes(bridge) {
         const transport = await bridge.getTransportState();
         const isRecording = transport.ok && transport.data && transport.data.state === 'recording';
         if (isRecording) {
-          if (workflow && BLOCKED_WHILE_RECORDING.has(workflow)) {
+          if (workflow && blockedWorkflow(workflow, args)) {
             return res.json({ ok: false, error: `Cannot run "${workflow}" while recording. Stop recording first.` });
           }
           if (actionType && BLOCKED_ACTION_TYPES_WHILE_RECORDING.has(actionType)) {

@@ -1,54 +1,13 @@
 const { v4: uuidv4 } = require('uuid');
+const { inputWords, reportWords, offer } = require('./checkReport');
 
 module.exports = {
   name: 'diagnoseMonitoringIssue',
   description: 'Diagnose why you cannot hear your input through REAPER.',
 
+  // Only reads the session, so the preview is the check itself.
   async preview(bridge, args = {}) {
-    const proposedActions = [
-      {
-        id: uuidv4(),
-        type: 'readTrackState',
-        label: 'Inspect track arm and monitoring states',
-        description: 'Read the current state of all tracks to check arm and monitoring status.',
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: {}
-      },
-      {
-        id: uuidv4(),
-        type: 'readTrackState',
-        label: 'Check selected track configuration',
-        description: 'Examine the selected track for input assignment, mute, solo, and routing.',
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: {}
-      },
-      {
-        id: uuidv4(),
-        type: 'generateReport',
-        label: 'Generate diagnostic report',
-        description: 'Produce a checklist of findings and suggestions based on track state.',
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: {}
-      }
-    ];
-
-    return {
-      workflow: 'diagnoseMonitoringIssue',
-      summary: 'Diagnose why you can\'t hear your input through REAPER.',
-      requiresConfirmation: false,
-      proposedActions,
-      checklist: [
-        { step: 'Check if any track is armed', status: 'unknown' },
-        { step: 'Check if monitoring is enabled on armed tracks', status: 'unknown' },
-        { step: 'Check if the track is muted or soloed elsewhere', status: 'unknown' },
-        { step: 'Check if there is an input assigned', status: 'unknown' },
-        { step: 'Check for potential routing issues', status: 'unknown' }
-      ],
-      expectedOutcome: 'Diagnostic report with specific fixes for your monitoring setup.'
-    };
+    return this.execute(bridge, args);
   },
 
   async execute(bridge, args = {}) {
@@ -145,7 +104,7 @@ module.exports = {
 
     // Check 4: Is there an input assigned?
     if (selectedTrack) {
-      if (!selectedTrack.inputLabel || selectedTrack.inputLabel === 'None') {
+      if (!inputWords(selectedTrack)) {
         checklist.push({
           step: 'Check if there is an input assigned',
           status: 'fail',
@@ -155,7 +114,7 @@ module.exports = {
         checklist.push({
           step: 'Check if there is an input assigned',
           status: 'pass',
-          detail: `Input assigned: ${selectedTrack.inputLabel}.`
+          detail: `Input assigned: ${inputWords(selectedTrack)}.`
         });
       }
     } else {
@@ -175,21 +134,20 @@ module.exports = {
 
     // If monitoring is off on the selected armed track, propose turning it on
     if (selectedTrack && selectedTrack.isArmed && !selectedTrack.monitoringOn) {
-      proposedActions.push({
+      proposedActions.push(offer(selectedTrack, tracks, {
         id: uuidv4(),
         type: 'toggleMonitoring',
         label: `Enable monitoring on "${selectedTrack.name}"`,
         description: `Turn on input monitoring for "${selectedTrack.name}" so you can hear yourself.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { trackId: selectedTrack.id }
-      });
+        args: { enabled: true }
+      }));
     }
 
     return {
       workflow: 'diagnoseMonitoringIssue',
-      summary: 'Diagnose why you can\'t hear your input through REAPER.',
-      requiresConfirmation: false,
+      summary: reportWords('Monitoring check', checklist),
+      report: true,
+      requiresConfirmation: proposedActions.length > 0,
       proposedActions,
       checklist,
       expectedOutcome: 'Diagnostic report with specific fixes for your monitoring setup.'

@@ -124,7 +124,9 @@ module.exports = {
     const watched = watchBridge(bridge);
     const result = await wf.execute(watched.bridge, args);
     const handled = new Set((result && result.handledFailures) || []);
-    const problems = watched.problems.filter((p) => !handled.has(p.method));
+    // A workflow may deal with a step's refusal itself, but not with REAPER going away: the
+    // steps after that were not run.
+    const problems = watched.stopped ? watched.problems : watched.problems.filter((p) => !handled.has(p.method));
 
     // Log each executed action and emit step progress
     if (result.executedActions) {

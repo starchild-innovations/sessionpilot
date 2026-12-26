@@ -1822,7 +1822,7 @@ async function handleDirectAction(bridge, matched, message) {
           requiresConfirmation: false
         }],
         matched.actionType,
-        { ...baseContext, doneMessage: `Went to "${args.name}".` }
+        baseContext // the reply names the marker REAPER went to, which the server reports
       );
     }
 
@@ -2498,6 +2498,13 @@ async function processClassified(bridge, message, options = {}) {
         return buildResponse(`Had trouble with that: ${preview.error}`, [], 'advice');
       }
       const wfResult = preview.data;
+      // A check has run by now: its reply is what it found, and what it offers are actions of
+      // their own. (Running the workflow again would only repeat the check.)
+      if (wfResult.report) {
+        return buildResponse(wfResult.summary, wfResult.proposedActions, matched.actionType, {
+          route: 'rule_based', intent: matched.intent, check: matched.workflow, checkArgs: args, checklist: wfResult.checklist
+        });
+      }
       return buildResponse(
         wfResult.summary,
         wfResult.proposedActions,

@@ -1,61 +1,23 @@
-const { v4: uuidv4 } = require('uuid');
+const { inputWords, reportWords } = require('./checkReport');
 
 module.exports = {
   name: 'diagnoseLowInputIssue',
   description: 'Diagnose possible causes of low input level in REAPER.',
 
+  // Only reads the session, so the preview is the check itself.
   async preview(bridge, args = {}) {
-    const proposedActions = [
-      {
-        id: uuidv4(),
-        type: 'readTrackState',
-        label: 'Inspect track input and gain settings',
-        description: 'Read the current state of tracks to check input assignment, arm status, and volume/gain.',
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: {}
-      },
-      {
-        id: uuidv4(),
-        type: 'generateReport',
-        label: 'Generate low-input diagnostic report',
-        description: 'Produce a checklist of possible causes and recommendations for low input levels.',
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: {}
-      }
-    ];
-
-    return {
-      workflow: 'diagnoseLowInputIssue',
-      summary: 'Diagnose possible causes of low input level.',
-      requiresConfirmation: false,
-      proposedActions,
-      checklist: [
-        { step: 'Check if there is an input assigned', status: 'unknown' },
-        { step: 'Check if the track is armed', status: 'unknown' },
-        { step: 'Check track volume/gain level', status: 'unknown' },
-        { step: 'Check hardware: mic cable and connections', status: 'unknown' },
-        { step: 'Check hardware: phantom power (if condenser mic)', status: 'unknown' },
-        { step: 'Check hardware: preamp/interface input gain', status: 'unknown' },
-        { step: 'Check monitoring mode: input vs software monitoring', status: 'unknown' }
-      ],
-      expectedOutcome: 'Checklist of common low-input causes with recommendations.'
-    };
+    return this.execute(bridge, args);
   },
 
   async execute(bridge, args = {}) {
-    const tracksResult = await bridge.listTracks();
-    const tracks = tracksResult.data || [];
     const selectedTrackResult = await bridge.getSelectedTrack();
     const selectedTrack = selectedTrackResult.data || null;
 
     const checklist = [];
-    const proposedActions = [];
 
     // Check 1: Is there an input assigned?
     if (selectedTrack) {
-      if (!selectedTrack.inputLabel || selectedTrack.inputLabel === 'None') {
+      if (!inputWords(selectedTrack)) {
         checklist.push({
           step: 'Check if there is an input assigned',
           status: 'fail',
@@ -65,7 +27,7 @@ module.exports = {
         checklist.push({
           step: 'Check if there is an input assigned',
           status: 'pass',
-          detail: `Input assigned: ${selectedTrack.inputLabel}.`
+          detail: `Input assigned: ${inputWords(selectedTrack)}.`
         });
       }
     } else {
@@ -173,9 +135,10 @@ module.exports = {
 
     return {
       workflow: 'diagnoseLowInputIssue',
-      summary: 'Diagnose possible causes of low input level.',
+      summary: reportWords('Low input check', checklist),
+      report: true,
       requiresConfirmation: false,
-      proposedActions,
+      proposedActions: [],
       checklist,
       expectedOutcome: 'Checklist of common low-input causes with recommendations.'
     };

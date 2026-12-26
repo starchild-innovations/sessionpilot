@@ -106,3 +106,12 @@ test('a project name is shown as text, never as markup', () => {
   }
   assert.doesNotMatch(element('transport-display').innerHTML, /" onclick="/);
 });
+
+test('a MIDI track is not shown as having no input', async () => {
+  const bridge = new MockBridge();
+  const track = asSent((await bridge.createMidiTrack({ name: 'Keys' })).data);
+  State.set('selectedTrack', track);
+  assert.doesNotMatch(panel(), /Not set/);
+  assert.match(panel(), />MIDI</);
+  assert.match(panel(), /All Channels/);
+});

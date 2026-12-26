@@ -264,7 +264,7 @@ test('a typed command that fails says why, and never that it was done', async ()
 
 test('other typed commands wait, and the reply says nothing has run', async () => {
   for (const message of ['turn the bass down', 'create a track called Harmony', 'pan the bass left', 'stop muting the drums', 'mute the bass when the chorus starts',
-    'mute the bass and play', 'save template as Demo', 'comp the takes', 'loop bars 8 to 16']) {
+    'mute the bass and play', 'save template as Demo', 'rough mix', 'loop bars 8 to 16']) {
     store.chatMessages = [];
     store.pendingActions = [];
     await type(message);
@@ -357,12 +357,9 @@ test('comping names the track, and "on the ..." picks it', async () => {
   const lead = (await bridge.listTracks()).data.find((t) => t.name === 'Lead Vocal');
   await bridge.selectTrack({ trackId: (await bridge.listTracks()).data.find((t) => t.name === 'Bass Synth').id });
   await type('comp the takes on lead vocal');
-  const pending = store.pendingActions;
-  assert.strictEqual(pending.context.args.trackId, lead.id);
-  assert.match(pending.actions[0].label, /on "Lead Vocal"$/);
-  const shownText = [replies().at(-1), ...pending.actions.map((a) => `${a.label} ${a.description}`)].join('\n');
+  const shownText = replies().at(-1);
+  assert.match(shownText, /3 takes found on "Lead Vocal": 1\. "Take 1" \(playing now\)/);
   assert.ok(!shownText.includes(lead.id), shownText);
-  store.pendingActions = [];
   await type('comp the takes on the kazoo');
   assert.deepStrictEqual(store.pendingActions, []);
   assert.match(replies().at(-1), /don't see a track called "kazoo"/);
@@ -648,4 +645,84 @@ test('a message that is too long is refused at once', async () => {
   await type('lead double '.repeat(5000));
   assert.deepStrictEqual(chatSent, []);
   assert.match(replies().at(-1), /too long to send/);
+});
+
+test('Pre-flight says what is wrong, and the change it offers is the one that runs', async () => {
+  const lead = await named('Lead Vocal');
+  await bridge.disarmTrack({ trackId: lead.id });
+  await type('preflight check');
+  assert.match(replies().at(-1), /1 problem\.\nProblem: No tracks are armed for recording/);
+  assert.match(replies().at(-1), /Nothing has been changed\. To make the change below/);
+  assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.label), ['Arm "Lead Vocal" for recording']);
+  await type('yes');
+  assert.deepStrictEqual(executed.map((p) => p.actionType || p.workflow), ['armTrack']);
+  assert.strictEqual((await named('Lead Vocal')).isArmed, true);
+  assert.strictEqual(replies().at(-1), 'Done! Arm "Lead Vocal" for recording.');
+});
+
+test('a spoken check changes nothing until the offer is accepted', async () => {
+  const lead = await named('Lead Vocal');
+  await bridge.disarmTrack({ trackId: lead.id });
+  await say('preflight check');
+  assert.deepStrictEqual(executed, []);
+  assert.strictEqual((await named('Lead Vocal')).isArmed, false);
+  assert.match(replies().at(-1), /Problem: No tracks are armed/);
+  await say('yes');
+  assert.deepStrictEqual(executed.map((p) => p.actionType), ['armTrack']);
+  assert.strictEqual((await named('Lead Vocal')).isArmed, true);
+});
+
+test('"I can\'t hear myself" and "my input level is low" are answered with what was found', async () => {
+  const lead = await named('Lead Vocal');
+  await bridge.toggleMonitoring({ trackId: lead.id, enabled: false });
+  await type("I can't hear myself");
+  assert.match(replies().at(-1), /^Monitoring check: 1 problem found\.\nProblem: None of the armed tracks have monitoring enabled/);
+  await type('yes');
+  assert.strictEqual((await named('Lead Vocal')).monitoringOn, true);
+
+  executed.length = 0;
+  await bridge.setTrackVolume({ trackId: lead.id, volume: 0.05 });
+  await type('my input level is low');
+  assert.match(replies().at(-1), /^Low input check: 1 problem found\.\nProblem: "Lead Vocal" volume is very low \(5%\)/);
+  assert.doesNotMatch(replies().at(-1), /Nothing has run yet/);
+  assert.deepStrictEqual(executed, []);
+  assert.deepStrictEqual(store.pendingActions, []);
+});
+
+test('"do that again" after a check runs the check again, not the change it offered', async () => {
+  await bridge.disarmTrack({ trackId: (await named('Lead Vocal')).id });
+  await type('preflight check');
+  await type('cancel');
+  await type('do that again');
+  assert.match(replies().at(-1), /^Pre-flight check: /);
+  assert.deepStrictEqual(executed, []);
+});
+
+test('"go to chorus" goes to the Chorus, not the Pre-Chorus before it, and names where it went', async () => {
+  bridge._markers = [{ id: 'a', name: 'Pre-Chorus', position: 32 }, { id: 'b', name: 'Chorus', position: 48 }, { id: 'c', name: 'Verse 1', position: 16 }];
+  bridge._regions = [];
+  const cursor = async () => (await bridge.getTransportState()).data.playCursor;
+  await type('go to chorus');
+  assert.strictEqual(await cursor(), 48);
+  assert.strictEqual(replies().at(-1), 'Done! Went to "Chorus".');
+  await type('go to verse');
+  assert.strictEqual(replies().at(-1), 'Done! Went to "Verse 1".');
+  await say('go to the pre-chorus');
+  assert.strictEqual(await cursor(), 32);
+  assert.strictEqual(replies().at(-1), 'Done! Went to "Pre-Chorus".');
+  bridge._markers = [{ id: 'a', name: 'Pre-Chorus', position: 32 }];
+  await say('go to chorus');
+  assert.strictEqual(replies().at(-1), 'Done! Went to "Pre-Chorus".', 'the nearest name is said, not the one asked for');
+});
+
+test('a song layout nobody described waits for a yes, also when spoken', async () => {
+  const count = async () => (await bridge.getMarkersAndRegions()).data.markers.length;
+  const before = await count();
+  await say('mark the song structure');
+  assert.match(replies().at(-1), /^You named no sections, so this is a common song layout\./);
+  assert.strictEqual(await count(), before);
+  assert.strictEqual(store.pendingActions.requiresConfirmation, true);
+  await say('cancel');
+  await say('mark verse at bar 9, chorus at bar 25');
+  assert.strictEqual(await count(), before + 2, 'sections that were named are added at once');
 });

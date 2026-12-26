@@ -91,7 +91,7 @@ window.SessionPilot.QuickActions = (() => {
       label: 'Song Map',
       workflow: 'markSongStructure',
       args: {},
-      needsConfirm: false,
+      needsConfirm: true, // it adds a common layout nobody described
       icon: '\u{1F5FA}'
     },
     {
@@ -242,7 +242,8 @@ window.SessionPilot.QuickActions = (() => {
             requiresConfirmation: true
           });
         } else {
-          State().addChatMessage('assistant', `**${action.label}** preview returned no actions.`);
+          const why = preview.summary || (preview.data && preview.data.summary) || preview.error || 'there is nothing to do.';
+          State().addChatMessage('assistant', `**${action.label}** -- ${why}`);
         }
       } catch (e) {
         console.error('Preview failed:', e);

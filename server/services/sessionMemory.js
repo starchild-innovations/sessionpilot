@@ -38,12 +38,13 @@ function derivePlanFromResponse(response = {}) {
     };
   }
 
-  if (context.workflow) {
+  // A check ("preflight check") is remembered as the check, not as the change it offered.
+  if (context.workflow || context.check) {
     return {
       kind: 'workflow',
-      workflow: context.workflow,
+      workflow: context.workflow || context.check,
       actionType: null,
-      args: cloneValue(context.args || {}),
+      args: cloneValue((context.workflow ? context.args : context.checkArgs) || {}),
       requiresConfirmation: Boolean(response.requiresConfirmation),
       source: context.route || 'rule_based',
       sectionRef: cloneValue(context.sectionRef || null)

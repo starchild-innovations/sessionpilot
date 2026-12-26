@@ -84,3 +84,13 @@ test('the R key says why recording did not start', async () => {
   for (let i = 0; i < 50 && !chat.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.deepStrictEqual(chat, ['**Record** did not work: No tracks are armed for recording.']);
 });
+
+test('Song Map shows its layout and waits; a preview with nothing to do says why', async () => {
+  respond = async () => ({ ok: true, data: { summary: 'x', proposedActions: [{ type: 'insertMarker' }] } });
+  await press('Song Map');
+  assert.deepStrictEqual(sent, [{ workflow: 'markSongStructure', args: {} }], 'only the preview is asked for');
+  assert.strictEqual(store.pendingActions.requiresConfirmation, true);
+  respond = async () => ({ ok: true, data: { summary: 'This session has none.', proposedActions: [] } });
+  await press('Rough Mix');
+  assert.strictEqual(chat.at(-1), '**Rough Mix** -- This session has none.');
+});

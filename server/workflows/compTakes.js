@@ -1,150 +1,110 @@
 const { v4: uuidv4 } = require('uuid');
 const trackWords = require('./trackWords');
 
+const MOST_LISTED = 12;
+
+// The track's takes, and the one the arguments choose, if any.
+async function look(bridge, args = {}) {
+  let trackId = args.trackId;
+  if (!trackId) {
+    const selected = await bridge.getSelectedTrack();
+    trackId = (selected && selected.data && selected.data.id) || null;
+  }
+  const where = await trackWords(bridge, trackId);
+
+  let takes = [];
+  try {
+    const result = await bridge.listTakes({ trackId });
+    const data = result && result.data;
+    takes = (data && data.takes) || (Array.isArray(data) ? data : []);
+  } catch (err) {
+    // listTakes may not be available or the track may have no takes
+  }
+
+  const wanted = args.activeTakeIndex;
+  const chooses = wanted !== undefined && wanted !== null;
+  const choice = chooses && Number.isInteger(wanted) ? takes[wanted] || null : null;
+  return { trackId, where, takes, chooses, choice, number: Number(wanted) + 1 };
+}
+
+const nameOf = (take) => (take.name ? `"${take.name}"` : 'no name');
+
+function listWords(where, takes) {
+  if (!takes.length) return `No takes found on ${where}. Record a few passes first; loop recording captures several in one go.`;
+  const listed = takes.slice(0, MOST_LISTED)
+    .map((t, i) => `${i + 1}. ${nameOf(t)}${t.isActive || t.active ? ' (playing now)' : ''}`).join(', ');
+  const rest = takes.length > MOST_LISTED ? `, and ${takes.length - MOST_LISTED} more` : '';
+  return `${takes.length} take${takes.length === 1 ? '' : 's'} found on ${where}: ${listed}${rest}.`;
+}
+
+const IN_REAPER = 'I only list takes: choose the one to play, or split them to comp section by section, in REAPER. Nothing was changed.';
+
+function listing(where, takes) {
+  const summary = takes.length ? `${listWords(where, takes)} ${IN_REAPER}` : listWords(where, takes);
+  return {
+    workflow: 'compTakes',
+    summary,
+    // Nothing to run: the list is the answer.
+    report: true,
+    requiresConfirmation: false,
+    proposedActions: [],
+    checklist: [listWords(where, takes)],
+    expectedOutcome: 'Nothing is changed.'
+  };
+}
+
+const noSuchTake = (found) => `${found.where} has no take number ${found.number}, so nothing was changed. ${listWords(found.where, found.takes)}`;
+
 module.exports = {
   name: 'compTakes',
-  description: 'Review and manage vocal takes for comping.',
+  description: 'List the takes on a track and say which one plays. Changes nothing: choosing and splitting takes is done in REAPER.',
 
   async preview(bridge, args = {}) {
-    let trackId = args.trackId;
-    if (!trackId) {
-      const selResult = await bridge.getSelectedTrack();
-      trackId = selResult.data?.id || null;
+    const found = await look(bridge, args);
+    if (!found.chooses) return listing(found.where, found.takes);
+    if (!found.choice) {
+      return { ...listing(found.where, found.takes), summary: noSuchTake(found), refused: true };
     }
-    const trackLabel = await trackWords(bridge, trackId);
-
-    let takes = [];
-    try {
-      const takesResult = await bridge.listTakes({ trackId });
-      takes = takesResult.data?.takes || takesResult.data || [];
-    } catch (err) {
-      // listTakes may not be available or track may have no takes
-    }
-
-    if (!takes || takes.length === 0) {
-      return {
-        workflow: 'compTakes',
-        summary: 'No takes found on ' + trackLabel + '. Record multiple passes first.',
-        requiresConfirmation: false,
-        proposedActions: [],
-        checklist: [
-          'No takes detected on the target track',
-          'Record multiple passes to create takes for comping',
-          'Tip: Use loop recording to capture several takes in one pass'
-        ],
-        expectedOutcome: 'No action taken — record takes first.'
-      };
-    }
-
-    const proposedActions = [
-      {
-        id: uuidv4(),
-        type: 'reviewTakes',
-        label: `Review ${takes.length} takes on ${trackLabel}`,
-        description: `List all takes: ${takes.map((t, i) => `Take ${i + 1}: ${t.name || 'Unnamed'}`).join(', ')}.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { trackId: args.trackId || null }
-      },
-      {
-        id: uuidv4(),
-        type: 'setActiveTake',
-        label: 'Select the best take as active',
-        description: 'Set the preferred take as the active take for playback.',
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { trackId: args.trackId || null, activeTakeIndex: args.activeTakeIndex || null }
-      }
-    ];
-
-    if (takes.length > 1) {
-      proposedActions.push({
-        id: uuidv4(),
-        type: 'splitAtCursor',
-        label: 'Split items at cursor for section comping',
-        description: 'Split items at the edit cursor to comp section-by-section across multiple takes.',
-        riskLevel: 'medium',
-        requiresConfirmation: true,
-        args: { trackId: args.trackId || null }
-      });
-    }
-
+    const label = `Play take ${found.number}, ${nameOf(found.choice)}, on ${found.where}`;
     return {
       workflow: 'compTakes',
-      summary: `Review and manage vocal takes for comping. ${takes.length} take(s) found on ${trackLabel}.`,
-      requiresConfirmation: false,
-      proposedActions,
-      checklist: [
-        'List all takes on track',
-        'Identify current active take',
-        'Set preferred take as active',
-        'Tip: Split items at section boundaries for detailed comping'
-      ],
-      expectedOutcome: 'Takes listed and active take set for comping.'
+      summary: `${label}.`,
+      requiresConfirmation: true,
+      proposedActions: [{
+        id: uuidv4(),
+        type: 'setActiveTake',
+        label,
+        description: '',
+        riskLevel: 'low',
+        requiresConfirmation: true,
+        args: { trackId: found.trackId, activeTakeIndex: args.activeTakeIndex }
+      }],
+      checklist: [listWords(found.where, found.takes)],
+      expectedOutcome: ''
     };
   },
 
   async execute(bridge, args = {}) {
-    const executedActions = [];
-
-    const selectedTrackResult = await bridge.getSelectedTrack();
-    const trackId = args.trackId || (selectedTrackResult.data && selectedTrackResult.data.id);
-
-    let takes = [];
-    try {
-      const takesResult = await bridge.listTakes({ trackId });
-      takes = takesResult.data?.takes || takesResult.data || [];
-    } catch (err) {
-      // listTakes may not be available
+    const found = await look(bridge, args);
+    if (!found.chooses) {
+      return { ...listing(found.where, found.takes), executedActions: [{ action: 'listTakes', trackId: found.trackId, takeCount: found.takes.length }] };
     }
+    if (!found.choice) throw new Error(noSuchTake(found));
 
-    executedActions.push({
-      action: 'listTakes',
-      trackId,
-      takeCount: takes.length,
-      takes: takes.map((t, i) => ({ index: i, name: t.name || 'Unnamed', length: t.length || null }))
-    });
-
-    // Identify current active take
-    const activeTake = takes.find(t => t.active || t.isActive);
-    executedActions.push({
-      action: 'identifyActiveTake',
-      activeTake: activeTake ? activeTake.name : 'Unknown'
-    });
-
-    // Set active take if requested
-    if (args.activeTakeIndex !== undefined && args.activeTakeIndex !== null) {
-      try {
-        await bridge.setActiveTake({ trackId, itemIndex: args.itemIndex || 0, takeIndex: args.activeTakeIndex });
-        executedActions.push({
-          action: 'setActiveTake',
-          trackId,
-          takeIndex: args.activeTakeIndex,
-          takeName: takes[args.activeTakeIndex] ? takes[args.activeTakeIndex].name : 'Unknown'
-        });
-      } catch (err) {
-        executedActions.push({
-          action: 'setActiveTake',
-          trackId,
-          takeIndex: args.activeTakeIndex,
-          note: 'Failed to set active take: ' + err.message
-        });
-      }
-    }
-
+    // The list runs through every item on the track; REAPER wants the item and the take in it.
+    const takeIndex = Number.isInteger(found.choice.index) ? found.choice.index : args.activeTakeIndex;
+    const itemIndex = Number.isInteger(found.choice.itemIndex) ? found.choice.itemIndex : 0;
+    // A refusal is reported by the workflow service.
+    await bridge.setActiveTake({ trackId: found.trackId, itemIndex, takeIndex });
+    const summary = `Take ${found.number}, ${nameOf(found.choice)}, now plays on ${found.where}.`;
     return {
       workflow: 'compTakes',
-      summary: `Review and manage vocal takes for comping. ${takes.length} take(s) found on ${await trackWords(bridge, trackId)}.`,
+      summary,
       requiresConfirmation: false,
       proposedActions: [],
-      checklist: [
-        'List all takes on track',
-        'Identify current active take',
-        'Set preferred take as active',
-        'Tip: Split items at section boundaries for detailed comping'
-      ],
-      expectedOutcome: 'Takes listed and active take set for comping.',
-      executedActions
+      checklist: [summary],
+      expectedOutcome: '',
+      executedActions: [{ action: 'setActiveTake', trackId: found.trackId, itemIndex, takeIndex, takeName: found.choice.name }]
     };
   }
 };

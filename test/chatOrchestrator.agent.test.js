@@ -1030,3 +1030,28 @@ test('AI mode that timed out does not wait on Claude again in Default mode', asy
     planner.plan = realPlan;
   }
 });
+
+test('AI mode: a check Claude asks for is answered with what it found', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  markIntakeComplete('s-r81');
+  try {
+    const bridge = new MockBridge();
+    const ask = () => orchestrator.processMessage(bridge, 'is everything set for the take, give it a once-over', {
+      sessionId: 's-r81',
+      __agentOverride: async () => ({ message: 'I will run the check.', proposedActions: [{ type: '__workflow__', workflow: 'preflightCheck', args: {} }], requiresConfirmation: true })
+    });
+    const fine = await ask();
+    assert.match(fine.message, /^Pre-flight check: /);
+    assert.strictEqual(fine.requiresConfirmation, false);
+    assert.deepStrictEqual(fine.proposedActions, []);
+    const lead = (await bridge.listTracks()).data.find((t) => t.name === 'Lead Vocal');
+    await bridge.disarmTrack({ trackId: lead.id });
+    const offered = await ask();
+    assert.match(offered.message, /No tracks are armed/);
+    assert.strictEqual(offered.requiresConfirmation, true);
+    assert.ok(!offered.context.workflow, 'confirming arms the track instead of checking again');
+    assert.strictEqual(offered.proposedActions[0].type, 'armTrack');
+  } finally {
+    await userProfile.updateField('assistantMode', 'default');
+  }
+});

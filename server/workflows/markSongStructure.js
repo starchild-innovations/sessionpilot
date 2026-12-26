@@ -62,6 +62,8 @@ module.exports = {
 
   async preview(bridge, args = {}) {
     const sections = args.sections || DEFAULT_SECTIONS;
+    // No sections named: the usual layout is a guess, so it waits for a yes, also when spoken.
+    const guessed = !args.sections;
 
     const proposedActions = [];
 
@@ -76,7 +78,7 @@ module.exports = {
         label: `Insert marker: "${section.name}" at bar ${section.startBar}`,
         description: `Place a marker at bar ${section.startBar} for the ${section.name} section.`,
         riskLevel: 'low',
-        requiresConfirmation: false,
+        requiresConfirmation: guessed,
         args: { name: section.name, bar: section.startBar }
       });
 
@@ -87,7 +89,7 @@ module.exports = {
           label: `Create region: "${section.name}" (bars ${section.startBar}-${nextSection.startBar})`,
           description: `Create a color-coded region for ${section.name} spanning bars ${section.startBar} to ${nextSection.startBar}.`,
           riskLevel: 'low',
-          requiresConfirmation: false,
+          requiresConfirmation: guessed,
           args: { name: section.name, startBar: section.startBar, endBar: nextSection.startBar, color }
         });
       }
@@ -95,8 +97,8 @@ module.exports = {
 
     return {
       workflow: 'markSongStructure',
-      summary: previewSummary(sections),
-      requiresConfirmation: false,
+      summary: guessed ? `You named no sections, so this is a common song layout. ${previewSummary(sections)}` : previewSummary(sections),
+      requiresConfirmation: guessed,
       proposedActions,
       checklist: sections.map(s => `Mark "${s.name}" at bar ${s.startBar}`),
       expectedOutcome: 'Song sections marked with color-coded regions for easy navigation.'

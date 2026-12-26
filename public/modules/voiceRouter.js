@@ -509,6 +509,13 @@ window.SessionPilot.VoiceRouter = (() => {
       return { kind: 'handled', reply: summary };
     }
 
+    // A check has run by now: its reply is what it found. What it offers waits for a yes,
+    // and runs as the action it names, not as the check again.
+    if (preview.report || (preview.data && preview.data.report)) {
+      if (proposedActions.length === 0) return { kind: 'handled', reply: summary };
+      return { kind: 'pending', pending: { actions: proposedActions, context: {}, requiresConfirmation: true }, reply: summary };
+    }
+
     return {
       kind: requiresConfirmation ? 'pending' : 'execute',
       pending: {
@@ -766,8 +773,7 @@ window.SessionPilot.VoiceRouter = (() => {
       const name = text.match(/(?:go|jump) ?to ?marker (.+)/)[1].trim();
       return {
         kind: 'execute',
-        pending: makePendingAction('goToMarker', { name }, `Go to marker "${name}"`),
-        successMessage: `Navigated to marker "${name}".`
+        pending: makePendingAction('goToMarker', { name }, `Go to marker "${name}"`) // the server names the place it went to
       };
     }
     if (lead === 'section') {
@@ -775,8 +781,7 @@ window.SessionPilot.VoiceRouter = (() => {
       const name = section[2] ? `${section[1]} ${section[2]}` : section[1];
       return {
         kind: 'execute',
-        pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`),
-        successMessage: `Navigated to "${name}".`
+        pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`)
       };
     }
     if (lead === 'server') {
@@ -994,8 +999,7 @@ window.SessionPilot.VoiceRouter = (() => {
         const name = sectionMatch[2] ? `${sectionMatch[1]} ${sectionMatch[2]}` : sectionMatch[1];
         return {
           kind: 'execute',
-          pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`),
-          successMessage: `Navigated to "${name}".`
+          pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`)
         };
       }
     }
@@ -1006,8 +1010,7 @@ window.SessionPilot.VoiceRouter = (() => {
         const name = markerMatch[1].trim();
         return {
           kind: 'execute',
-          pending: makePendingAction('goToMarker', { name }, `Go to marker "${name}"`),
-          successMessage: `Navigated to marker "${name}".`
+          pending: makePendingAction('goToMarker', { name }, `Go to marker "${name}"`)
         };
       }
     }

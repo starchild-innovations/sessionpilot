@@ -961,7 +961,7 @@ class MockReaperBridge extends ReaperBridge {
 
     return this._result(
       true,
-      { preRollEnabled: this._preRollEnabled, preRollBeats: this._preRollBeats },
+      { preRollEnabled: this._preRollEnabled, preRollBeats: this._preRollBeats, confirmed: true },
       [],
       [],
       { bridgeType: BRIDGE_TYPES.MOCK }

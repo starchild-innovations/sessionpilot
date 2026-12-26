@@ -92,7 +92,7 @@ function checkNoInputLabelArmed(armedTracks, allTracks) {
   const trackMap = new Map((allTracks || []).map(t => [t.id, t]));
   const missing = armedTracks
     .map(a => trackMap.get(a.id))
-    .filter(t => t && !t.inputLabel);
+    .filter(t => t && !t.inputLabel && !t.midiInput);
   if (missing.length > 0) {
     const names = missing.map(t => t.name || 'unnamed').join(', ');
     return warn(

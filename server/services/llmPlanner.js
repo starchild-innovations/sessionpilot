@@ -280,7 +280,7 @@ WORKFLOWS (return kind: "workflow"):
 - diagnoseMonitoringIssue: Help with monitoring/hearing problems
 - diagnoseLowInputIssue: Help with low input levels or gain
 - setupHeadphoneMix: Set up headphone/cue mix with reverb
-- compTakes: Review and comp takes on a track
+- compTakes: List the takes on a track (does not choose or split them)
 - roughMix: Create a rough mix with panning and levels
 - markSongStructure: Mark song sections with markers (args: sections array)
 - sessionNotes: Add session notes or bookmarks (args: note text)

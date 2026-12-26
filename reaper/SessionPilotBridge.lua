@@ -428,6 +428,40 @@ local function getProjectSummary()
 end
 
 ---------------------------------------------------------------------------
+-- What a track records from, from its I_RECINPUT value. REAPER packs it in bits:
+-- 4096 = MIDI, then 5 bits of channel (0 = all) and 6 bits of device (63 = all,
+-- 62 = virtual keyboard). Otherwise audio: 10 bits of first channel (512 and up
+-- are ReaRoute/Loopback), 1024 = stereo, 2048 = multichannel.
+---------------------------------------------------------------------------
+local function midiInputWords(value)
+  local packed = math.floor(value) - 4096
+  local channel = packed % 32
+  local device = math.floor(packed / 32) % 64
+  local words = channel == 0 and "All Channels" or ("Channel " .. channel)
+  if device == 63 then return words end
+  if device == 62 then return words .. ", virtual keyboard" end
+  local present, name = reaper.GetMIDIInputName(device, "")
+  if present and name and name ~= "" then return words .. ", " .. name end
+  return words .. ", MIDI device " .. (device + 1)
+end
+
+local function audioInputWords(value)
+  local packed = math.floor(value)
+  local first = packed % 1024
+  local kind = "Input"
+  if first >= 512 then
+    kind = "ReaRoute/Loopback"
+    first = first - 512
+  end
+  if packed >= 2048 then
+    return kind .. " " .. (first + 1) .. " and up (multichannel)"
+  elseif packed >= 1024 then
+    return kind .. " " .. (first + 1) .. "/" .. (first + 2) .. " (stereo)"
+  end
+  return kind .. " " .. (first + 1)
+end
+
+---------------------------------------------------------------------------
 -- Get track summary for a given track
 ---------------------------------------------------------------------------
 local function getTrackSummary(track, index)
@@ -468,12 +502,10 @@ local function getTrackSummary(track, index)
   local instrumentPlugin = nil
 
   if recInput >= 4096 then
-    -- MIDI input: 4096 = all MIDI, 4096+ch for specific channel
     trackType = "midi"
-    local ch = recInput - 4096
-    midiInput = ch == 0 and "All Channels" or ("Channel " .. ch)
+    midiInput = midiInputWords(recInput)
   elseif recInput >= 0 then
-    inputLabel = "Input " .. (recInput + 1)
+    inputLabel = audioInputWords(recInput)
   end
 
   -- Check for VSTi instrument
@@ -1014,17 +1046,20 @@ commands.enablePreRoll = function(args)
   local beats = args.beats or 4
   -- NOTE: Requires SWS extension for SNM_SetIntConfigVar.
   -- "projpreroll" controls the pre-roll length in beats.
+  -- It returns false when REAPER has no setting of that name, and then nothing was set.
   if reaper.SNM_SetIntConfigVar then
-    if args.enabled then
-      reaper.SNM_SetIntConfigVar("projpreroll", beats)
-    else
-      reaper.SNM_SetIntConfigVar("projpreroll", 0)
+    if reaper.SNM_SetIntConfigVar("projpreroll", args.enabled and beats or 0) ~= true then
+      return {
+        ok = false,
+        errors = {"REAPER did not accept the pre-roll setting"}
+      }
     end
     return {
       ok = true,
       data = {
         preRollEnabled = args.enabled,
-        preRollBeats = args.enabled and beats or 0
+        preRollBeats = args.enabled and beats or 0,
+        confirmed = true
       }
     }
   else
@@ -1173,8 +1208,9 @@ commands.createMidiTrack = function(args)
   if args.name then
     reaper.GetSetMediaTrackInfo_String(track, "P_NAME", args.name, true)
   end
-  -- Set MIDI input: 4096 = All MIDI inputs, all channels
-  local midiInput = 4096 + (args.midiChannel or 0)
+  -- Record from every MIDI input: device 63 is "all", in the bits above the channel
+  -- (0 = all channels). 4096 alone would be the first MIDI device only.
+  local midiInput = 4096 + 63 * 32 + (args.midiChannel or 0)
   reaper.SetMediaTrackInfo_Value(track, "I_RECINPUT", midiInput)
   -- Set record mode to MIDI
   reaper.SetMediaTrackInfo_Value(track, "I_RECMODE", 7) -- MIDI overdub

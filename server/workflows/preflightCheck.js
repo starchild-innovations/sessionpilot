@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
+const { inputWords, findingLines, offer } = require('./checkReport');
 
 module.exports = {
   name: 'preflightCheck',
@@ -120,32 +121,29 @@ module.exports = {
 
       // Propose arming the selected track
       if (selectedTrack) {
-        proposedActions.push({
+        proposedActions.push(offer(selectedTrack, tracks, {
           id: uuidv4(),
           type: 'armTrack',
           label: `Arm "${selectedTrack.name}" for recording`,
-          description: `Arm the selected track "${selectedTrack.name}" so it is ready to receive input.`,
-          riskLevel: 'low',
-          requiresConfirmation: false,
-          args: { trackId: selectedTrack.id }
-        });
+          description: `Arm the selected track "${selectedTrack.name}" so it is ready to receive input.`
+        }));
       }
     }
 
     // Check 5: Input assignment on armed tracks
     if (armedTracks.length > 0) {
-      const armedWithInput = armedTracks.filter(t => t.inputLabel && t.inputLabel !== 'None');
+      const armedWithInput = armedTracks.filter(t => inputWords(t));
       if (armedWithInput.length === armedTracks.length) {
         checklist.push({ step: 'Input assignment', status: 'pass', detail: `All armed tracks have inputs assigned.` });
         passCount++;
       } else {
-        const noInput = armedTracks.filter(t => !t.inputLabel || t.inputLabel === 'None');
+        const noInput = armedTracks.filter(t => !inputWords(t));
         checklist.push({ step: 'Input assignment', status: 'fail', detail: `Armed track(s) missing input: ${noInput.map(t => t.name).join(', ')}. Assign an input from your audio interface.` });
         failCount++;
       }
     } else if (selectedTrack) {
-      if (selectedTrack.inputLabel && selectedTrack.inputLabel !== 'None') {
-        checklist.push({ step: 'Input assignment', status: 'pass', detail: `Selected track input: ${selectedTrack.inputLabel}.` });
+      if (inputWords(selectedTrack)) {
+        checklist.push({ step: 'Input assignment', status: 'pass', detail: `Selected track input: ${inputWords(selectedTrack)}.` });
         passCount++;
       } else {
         checklist.push({ step: 'Input assignment', status: 'fail', detail: `Selected track "${selectedTrack.name}" has no input assigned.` });
@@ -169,15 +167,13 @@ module.exports = {
 
         // Propose turning on monitoring
         for (const track of noMonitoring) {
-          proposedActions.push({
+          proposedActions.push(offer(track, tracks, {
             id: uuidv4(),
             type: 'toggleMonitoring',
             label: `Enable monitoring on "${track.name}"`,
             description: `Turn on input monitoring for "${track.name}" so the artist can hear themselves.`,
-            riskLevel: 'low',
-            requiresConfirmation: false,
-            args: { trackId: track.id }
-          });
+            args: { enabled: true }
+          }));
         }
       }
     } else {
@@ -200,8 +196,12 @@ module.exports = {
 
     return {
       workflow: 'preflightCheck',
-      summary: `Pre-flight check: ${passCount} passed, ${warnCount} warnings, ${failCount} issues.`,
-      requiresConfirmation: false,
+      summary: [
+        `Pre-flight check: ${passCount} passed, ${warnCount} warning${warnCount === 1 ? '' : 's'}, ${failCount} problem${failCount === 1 ? '' : 's'}.`,
+        ...findingLines(checklist)
+      ].join('\n'),
+      report: true,
+      requiresConfirmation: proposedActions.length > 0,
       proposedActions,
       checklist,
       expectedOutcome: 'Session readiness report with actionable recommendations.',

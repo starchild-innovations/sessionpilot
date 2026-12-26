@@ -1,86 +1,39 @@
 const { v4: uuidv4 } = require('uuid');
 const trackWords = require('./trackWords');
 
+const PRE_ROLL_BY_HAND = 'Pre-roll was not set: REAPER did not confirm it. To hear a lead-in, turn it on in REAPER, in the "Metronome and pre-roll settings" window (Options menu).';
+
 module.exports = {
   name: 'quickPunchLoop',
-  description: 'Set up a loop region around a problem section with pre-roll for seamless punch-in recording.',
+  description: 'Loop a bar range for punch-in recording: sets the time selection and loop, arms the track and turns input monitoring on. Also asks REAPER for pre-roll and says so when REAPER did not confirm it.',
 
   async preview(bridge, args = {}) {
     const { startBar, endBar, trackId, preRollBeats = 4 } = args;
     const trackLabel = await trackWords(bridge, trackId);
+    const step = (type, label, description, stepArgs) => ({
+      id: uuidv4(), type, label, description, riskLevel: 'low', requiresConfirmation: false, args: stepArgs
+    });
 
     const proposedActions = [
-      {
-        id: uuidv4(),
-        type: 'setTimeSelection',
-        label: `Set time selection: bars ${startBar}-${endBar}`,
-        description: `Set the time selection to span from bar ${startBar} to bar ${endBar}.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { startBar, endBar }
-      },
-      {
-        id: uuidv4(),
-        type: 'setLoopPoints',
-        label: `Set loop points: bars ${startBar}-${endBar}`,
-        description: `Enable loop playback over bars ${startBar} to ${endBar} for repeated punch-in takes.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { startBar, endBar }
-      },
-      {
-        id: uuidv4(),
-        type: 'enablePreRoll',
-        label: `Enable pre-roll (${preRollBeats} beats)`,
-        description: `Add ${preRollBeats}-beat pre-roll so you hear context before the punch-in point.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { beats: preRollBeats }
-      },
-      {
-        id: uuidv4(),
-        type: 'armTrack',
-        label: `Arm ${trackLabel} for recording`,
-        description: `Arm ${trackLabel} so it captures new takes during each loop pass.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { trackId: trackId || null }
-      },
-      {
-        id: uuidv4(),
-        type: 'toggleMonitoring',
-        label: `Enable monitoring on ${trackLabel}`,
-        description: `Turn on input monitoring so you can hear yourself during the punch loop.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { trackId: trackId || null }
-      },
-      {
-        id: uuidv4(),
-        type: 'setAutoFade',
-        label: `Enable auto-crossfade on ${trackLabel}`,
-        description: `Enable automatic crossfades so each new take blends smoothly at punch boundaries.`,
-        riskLevel: 'low',
-        requiresConfirmation: false,
-        args: { trackId: trackId || null }
-      }
+      step('setTimeSelection', `Set time selection: bars ${startBar}-${endBar}`,
+        `Set the time selection to span from bar ${startBar} to bar ${endBar}.`, { startBar, endBar }),
+      step('setLoopPoints', `Set loop points: bars ${startBar}-${endBar}`,
+        `Turn on loop playback over bars ${startBar} to ${endBar}.`, { startBar, endBar }),
+      step('enablePreRoll', `Ask for a ${preRollBeats}-beat pre-roll`,
+        'So you hear a lead-in. If REAPER does not confirm it, I\'ll say so.', { beats: preRollBeats }),
+      step('armTrack', `Arm ${trackLabel} for recording`,
+        `Arm ${trackLabel} so it records on each pass.`, { trackId: trackId || null }),
+      step('toggleMonitoring', `Enable monitoring on ${trackLabel}`,
+        'Turn on input monitoring so you can hear yourself.', { trackId: trackId || null })
     ];
 
     return {
       workflow: 'quickPunchLoop',
-      summary: `Loop punch setup: bars ${startBar}-${endBar} with ${preRollBeats}-beat pre-roll. Hit record and loop until you nail it.`,
+      summary: `Punch loop over bars ${startBar}-${endBar}: set the loop, arm ${trackLabel}, turn monitoring on and ask REAPER for a ${preRollBeats}-beat pre-roll.`,
       requiresConfirmation: false,
       proposedActions,
-      checklist: [
-        'Time selection set',
-        'Loop enabled',
-        `Pre-roll active (${preRollBeats} beats)`,
-        'Track armed',
-        'Monitoring on',
-        'Auto-crossfade enabled',
-        'Tip: Press record and loop — stop when you\'re happy'
-      ],
-      expectedOutcome: 'Loop armed and ready. Each pass automatically creates a new take with crossfade.'
+      checklist: proposedActions.map((a) => a.label),
+      expectedOutcome: 'Loop set and track armed. Press record when you\'re ready.'
     };
   },
 
@@ -89,71 +42,46 @@ module.exports = {
     const { startBar, endBar, preRollBeats = 4 } = args;
 
     const selectedTrackResult = await bridge.getSelectedTrack();
-    const resolvedTrackId = args.trackId || (selectedTrackResult.data && selectedTrackResult.data.id);
+    const trackId = args.trackId || (selectedTrackResult.data && selectedTrackResult.data.id);
+    const trackLabel = await trackWords(bridge, trackId);
 
-    // Set time selection
-    try {
-      await bridge.setTimeSelection({ startBar, endBar });
-      executedActions.push({ action: 'setTimeSelection', startBar, endBar });
-    } catch (err) {
-      executedActions.push({ action: 'setTimeSelection', note: 'Failed: ' + err.message });
-    }
+    // A step that fails is reported by the workflow service, except the pre-roll: the
+    // loop is just as ready without it, so the summary says it is missing.
+    const run = async (method, methodArgs) => {
+      let result = null;
+      try {
+        result = await bridge[method](methodArgs);
+      } catch (err) {
+        result = { ok: false, errors: [err.message] };
+      }
+      const ok = Boolean(result) && result.ok !== false;
+      executedActions.push({ action: method, ...methodArgs, ...(ok ? {} : { note: 'Failed: ' + ((result && result.errors && result.errors[0]) || 'refused') }) });
+      return ok ? result : null;
+    };
 
-    // Set loop points
-    try {
-      await bridge.setLoopPoints({ startBar, endBar });
-      executedActions.push({ action: 'setLoopPoints', startBar, endBar });
-    } catch (err) {
-      executedActions.push({ action: 'setLoopPoints', note: 'Failed: ' + err.message });
-    }
-
-    // Enable pre-roll
-    try {
-      await bridge.enablePreRoll({ beats: preRollBeats });
-      executedActions.push({ action: 'enablePreRoll', beats: preRollBeats });
-    } catch (err) {
-      executedActions.push({ action: 'enablePreRoll', note: 'Failed: ' + err.message });
-    }
-
-    // Arm the track
-    try {
-      await bridge.armTrack({ trackId: resolvedTrackId });
-      executedActions.push({ action: 'armTrack', trackId: resolvedTrackId });
-    } catch (err) {
-      executedActions.push({ action: 'armTrack', note: 'Failed: ' + err.message });
-    }
-
-    // Enable monitoring
-    try {
-      await bridge.toggleMonitoring({ trackId: resolvedTrackId, enabled: true });
-      executedActions.push({ action: 'toggleMonitoring', trackId: resolvedTrackId, enabled: true });
-    } catch (err) {
-      executedActions.push({ action: 'toggleMonitoring', note: 'Failed: ' + err.message });
-    }
-
-    // Enable auto-crossfade
-    try {
-      await bridge.setAutoFade({ trackId: resolvedTrackId, enabled: true });
-      executedActions.push({ action: 'setAutoFade', trackId: resolvedTrackId, enabled: true });
-    } catch (err) {
-      executedActions.push({ action: 'setAutoFade', note: 'Failed: ' + err.message });
-    }
+    await run('setTimeSelection', { startBar, endBar });
+    await run('setLoopPoints', { startBar, endBar });
+    const preRoll = await run('enablePreRoll', { enabled: true, beats: preRollBeats });
+    // Older versions of the REAPER script answered "ok" without looking, so only a reply
+    // that says it was confirmed counts.
+    const preRollOn = Boolean(preRoll && preRoll.data && preRoll.data.confirmed === true);
+    await run('armTrack', { trackId });
+    await run('toggleMonitoring', { trackId, enabled: true });
 
     return {
       workflow: 'quickPunchLoop',
-      summary: `Loop punch setup: bars ${startBar}-${endBar} with ${preRollBeats}-beat pre-roll. Hit record and loop until you nail it.`,
+      summary: `Punch loop ready over bars ${startBar}-${endBar}: ${trackLabel} is armed with monitoring on${preRollOn ? `, and a ${preRollBeats}-beat pre-roll is set` : ''}. Press record when you're ready.${preRollOn ? '' : ` ${PRE_ROLL_BY_HAND}`}`,
       requiresConfirmation: false,
       proposedActions: [],
       checklist: [
         'Time selection set',
         'Loop enabled',
-        `Pre-roll active (${preRollBeats} beats)`,
+        preRollOn ? `Pre-roll set (${preRollBeats} beats)` : 'Pre-roll not set: turn it on in REAPER',
         'Track armed',
-        'Monitoring on',
-        'Auto-crossfade enabled',
-        'Tip: Press record and loop — stop when you\'re happy'
+        'Monitoring on'
       ],
-      expectedOutcome: 'Loop armed and ready. Each pass automatically creates a new take with crossfade.',
+      expectedOutcome: 'Loop set and track armed.',
+      handledFailures: ['enablePreRoll'],
       executedActions
     };
   }

@@ -27,8 +27,8 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 
 ### Recording Workflows
 - Vocal session setup (lead, doubles, adlibs, full stack)
-- Punch-in and loop-punch preparation with pre-roll
-- Comp takes review and selection
+- Punch-in and loop-punch preparation (the punch loop also asks REAPER for a pre-roll, and says so if REAPER didn't confirm it)
+- A list of a track's takes, with the one that plays now. Choosing and splitting takes is done in REAPER
 - Song structure marking (verse/chorus/bridge markers and regions)
 - Batch recording setup (playlist-style multi-song sessions)
 
@@ -38,11 +38,11 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Volume and pan control via voice commands, chat, or UI sliders
 - Plugin management per track: list ("show the plugins on lead vocal"), remove ("remove the delay from lead vocal"), bypass, and parameter control. SessionPilot can't add a plugin yet. Loading a saved FX chain or track template works in the simulated session only; the REAPER script can't load them yet, and SessionPilot says so instead of reporting it done
 - FX parameter control with sliders (EQ freq, compressor threshold, etc.): click a plugin in the Selected Track panel to see its first 12 settings
-- MIDI/instrument track creation with automatic input routing
+- MIDI/instrument track creation, set to record from every MIDI input. If REAPER can't load the plugin you named, SessionPilot says so
 - Session templates: save a session's track layout (names, colours, levels, pan), markers and regions, and add them to another session
 - Track organization with folder management, color-coding, and rough mixing
-- Monitoring and input level diagnostics
-- Markers: add one ("add a marker called Hook at bar 12") and go to one ("go to chorus", "jump to verse 2"). SessionPilot can't move, rename, recolour or delete a marker yet; it says so and changes nothing, so do that in REAPER
+- Checks for "I can't hear myself" and "my input level is low": the reply lists what is wrong in the session (nothing armed, monitoring off, no input, muted) and what to look at on your interface. SessionPilot can't measure your audio level
+- Markers: add one ("add a marker called Hook at bar 12") and go to one ("go to chorus", "jump to verse 2"). A marker with exactly that name comes before one that only contains it, such as Pre-Chorus, and the reply names the one it went to. SessionPilot can't move, rename, recolour or delete a marker yet; it says so and changes nothing, so do that in REAPER
 - Undo/redo with history log. With REAPER connected this is REAPER's own undo; the simulated session undoes its last 50 changes
 - Start a render of the mix or stems with the settings last used in REAPER's Render window
 
@@ -54,7 +54,7 @@ AI Recording Workflow Assistant for REAPER DAW. SessionPilot's core promise is *
 - Peak meter visualization (per-track sidebar meters and selected track stereo meter)
 - Track type detection and display (audio, MIDI, instrument, folder)
 - Action preview and confirmation for destructive operations
-- Transport-aware action gating (blocks destructive ops while recording)
+- While REAPER is recording, SessionPilot refuses to remove a plugin, load a plugin preset or track template, start a render, or run Organize, Rough Mix or Batch Record. Other changes are still allowed
 - Command chaining ("arm track then hit record")
 - Action queue for sequential command execution
 - Voice command help overlay (press ? or click help button)
@@ -150,7 +150,7 @@ npm test
 | `REAPER_BRIDGE_DIR` | `./reaper_bridge` | Path to the bridge directory (commands/, results/, state.json; SessionPilot writes each command into outgoing/ first and moves it into commands/) |
 | `ANTHROPIC_API_KEY` | (none) | Optional for Default mode (enables Claude LLM fallback and AI session advisor). **Required for AI Engineer mode** — see [Assistant Modes](#assistant-modes). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Claude model for every request (planner, advisor and AI Engineer mode) |
-| `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default): built-in planners first, then Claude for messages they cannot place. `heuristic-only`: built-in planners only, no LLM in Default mode. `off`: no planners at all, only direct commands and workflows. AI Engineer mode always uses Claude when a key is set; switch back to Default mode to keep requests local. |
+| `SESSIONPILOT_PLANNER_MODE` | `heuristic` | `heuristic` (default): built-in planners first, then Claude for messages they cannot place. `heuristic-only`: built-in planners only, no LLM in Default mode. `off`: no planners at all, only direct commands and workflows. These settings apply to Default mode only: AI Engineer mode always uses Claude when a key is set. To send Claude nothing, stay in Default mode with `heuristic-only` or `off`, or leave `ANTHROPIC_API_KEY` empty. |
 | `ANTHROPIC_TIMEOUT_SECONDS` | `150` | How long one Claude request may take; it is retried once, then SessionPilot answers from its built-in rules |
 | `SESSIONPILOT_TEMPLATES_DIR` | `./templates` | Folder where session templates are saved |
 | `USER_PROFILE_PATH` | `./user_profile.json` | File where your saved preferences and notes are kept |
@@ -229,20 +229,20 @@ Method signatures use JSON-schema-friendly argument objects.
 | preparePunchIn | Set up punch-in with markers and regions |
 | organizeSessionTracks | Sort tracks into folders |
 | colorCodeVocals | Color-code vocal tracks by role |
-| diagnoseMonitoringIssue | Troubleshoot "can't hear myself" |
-| diagnoseLowInputIssue | Troubleshoot low input levels |
+| diagnoseMonitoringIssue | Check why you can't hear yourself, and list what it found |
+| diagnoseLowInputIssue | Check for causes of a low input level, and list what it found |
 | setupHeadphoneMix | Create a "Cue Mix" track with a send from the selected vocal track. In REAPER you add the reverb yourself for now (see below) |
-| compTakes | Review and manage vocal takes for comping |
-| roughMix | Quick rough mix with levels, panning, and bussing |
+| compTakes | List a track's takes and say which one plays now |
+| roughMix | Quick rough mix: levels for the lead and adlibs, panned doubles, and a new "Vocal Bus" with a send from each. It finds tracks with Lead Vocal, Double L, Double R or Adlib in their names, and says which it didn't find |
 | markSongStructure | Mark verse/chorus/bridge sections with markers and regions |
 | sessionNotes | Add timestamped session notes as markers |
-| preflightCheck | Pre-session checklist for recording readiness |
-| quickPunchLoop | Loop punch-in with pre-roll and auto-crossfade |
+| preflightCheck | Check that the session is ready to record, list what isn't, and offer to arm the selected track or turn monitoring on |
+| quickPunchLoop | Loop a bar range for punch-ins: time selection, loop, track armed, monitoring on. It asks REAPER for a pre-roll too; if the reply says that wasn't confirmed, turn pre-roll on in REAPER's "Metronome and pre-roll settings". Crossfades follow your REAPER settings |
 | manageFxChain | List, remove, or bypass FX plugins on tracks (loading an FX chain: simulated session only) |
 | batchRecording | Playlist-style multi-song recording setup with markers and regions |
 | exportBounce | Start REAPER's render of the mix, stems, or both. Format, sample rate, bit depth, folder and the stems setting come from REAPER's Render window; set them there first |
 
-A workflow runs as a whole when you confirm it, and only one workflow runs at a time: a "yes" from another tab while one is running starts nothing and says so. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. Running "organize tracks" again reuses the Vocals and Instruments folders and moves only the tracks that are not in them yet; when every track is already in place it says so and changes nothing. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
+A workflow you type is shown first and runs as a whole when you confirm it. Some run without that step: the **New Vocal Track** and **Color Vocals** buttons run when you click them, and so do these when you say them: a lead vocal track, vocal colors, a punch-in, a punch loop, a session note, and song sections you name with their bars. (**Song Map**, or "mark the song structure" with no sections named, shows a common layout and waits.) The checks and the take list change nothing, so they answer at once. Only one workflow runs at a time: a "yes" from another tab while one is running starts nothing and says so. If REAPER refuses a step or stops answering part-way, SessionPilot says which step did not work instead of reporting the workflow as done. Running "organize tracks" again reuses the Vocals and Instruments folders and moves only the tracks that are not in them yet; when every track is already in place it says so and changes nothing. Running "rough mix" again sets the levels and panning again but adds no sends once "Vocal Bus" exists, because a second send would double the level. The headphone mix creates the "Cue Mix" track and the send; with REAPER connected, add a reverb to that track yourself, because the REAPER script can't load plugin chains yet.
 
 ## Direct Actions
 

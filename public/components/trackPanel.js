@@ -49,7 +49,7 @@ window.SessionPilot.TrackPanel = (() => {
 
     const color = track.color || '#555';
     const fxList = track.fxNames || [];
-    const inputLabel = track.inputLabel || 'Not set';
+    const inputLabel = track.inputLabel || (track.midiInput ? 'MIDI' : 'Not set');
     const itemCount = track.itemCount != null ? track.itemCount : '---';
     const trackType = track.trackType || 'audio';
 

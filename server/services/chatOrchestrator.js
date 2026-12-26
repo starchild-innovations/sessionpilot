@@ -32,6 +32,14 @@ async function expandWorkflowActions(bridge, actions) {
     if (preview.ok && preview.data && preview.data.refused) {
       return { proposedActions: [], context: {}, problem: preview.data.summary };
     }
+    // A check only reads: what it found goes in the reply, what it offers can be confirmed.
+    if (preview.ok && preview.data && preview.data.report) {
+      return {
+        proposedActions: preview.data.proposedActions || [],
+        context: { check: a.workflow },
+        report: preview.data.summary
+      };
+    }
     if (preview.ok && preview.data && (preview.data.proposedActions || []).length) {
       return {
         proposedActions: preview.data.proposedActions,
@@ -95,7 +103,7 @@ function buildHeuristicAdvisorResponse(contextSnapshot) {
     const armed = recording.armedTrackCount;
     parts.push(`${armed} track${armed > 1 ? 's' : ''} armed and ready. Say "run a preflight check" before you record, or hit record when you're set.`);
   } else if (recording.totalTakeCount > 0) {
-    parts.push("You have takes recorded. Try \"comp the takes\" to pick the best parts, or \"punch in\" to redo a section.");
+    parts.push("You have takes recorded. Say \"show the takes\" to list them, or \"punch in\" to redo a section.");
   } else if (tracks.length === 0) {
     parts.push('Session is empty. Say "set up a vocal track" or "create a track called [name]" to get started.');
   } else {
@@ -155,7 +163,7 @@ function buildContextAwareFallback(contextSnapshot) {
     if (selectedTrack.isArmed) {
       suggestions.push(`"${trackName}" is armed and ready. I can **set up a punch-in**, **start a loop record**, or **run a preflight check**.`);
     } else {
-      suggestions.push(`"${trackName}" is selected. I can **arm it for recording**, **rename it**, **set up doubles and adlibs**, or **comp its takes**.`);
+      suggestions.push(`"${trackName}" is selected. I can **arm it for recording**, **rename it**, **set up doubles and adlibs**, or **show its takes**.`);
     }
   }
 
@@ -200,6 +208,16 @@ async function buildPlannerResponse(bridge, plan) {
     }
 
     const workflowPreview = preview.data;
+    if (workflowPreview.report) {
+      const offers = workflowPreview.proposedActions || [];
+      return createAssistantResponse({
+        message: workflowPreview.summary,
+        proposedActions: offers,
+        requiresConfirmation: offers.length > 0,
+        actionType: offers.length ? 'needs_confirmation' : 'advice',
+        context: { route: 'planner', check: plan.workflow, checklist: workflowPreview.checklist || null, plannerPlan: plan }
+      });
+    }
     const requiresConfirmation = Boolean(
       workflowPreview.requiresConfirmation ||
       plan.requiresConfirmation ||
@@ -406,12 +424,14 @@ module.exports = {
       if (agentResult) {
         const expanded = await expandWorkflowActions(bridge, agentResult.proposedActions);
         const asks = Boolean(expanded.problem);
+        const waits = !asks && agentResult.requiresConfirmation && !(expanded.report && !expanded.proposedActions.length);
         response = createAssistantResponse({
-          // Claude's own sentence describes the step that was not proposed, so it is left out.
-          message: asks ? expanded.problem : agentResult.message,
+          // Claude's own sentence describes the step that was not proposed, or a check that
+          // has already run, so it is left out.
+          message: expanded.problem || expanded.report || agentResult.message,
           proposedActions: expanded.proposedActions,
-          requiresConfirmation: !asks && agentResult.requiresConfirmation,
-          actionType: !asks && agentResult.requiresConfirmation ? 'needs_confirmation' : 'advice',
+          requiresConfirmation: waits,
+          actionType: waits ? 'needs_confirmation' : 'advice',
           context: { route: 'agent', intent: 'agent', ...expanded.context }
         });
       }
