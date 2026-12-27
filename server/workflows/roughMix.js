@@ -20,8 +20,10 @@ async function plan(bridge, args = {}) {
 
   const steps = [];
   const missing = [];
+  const looks = [];
   const step = (look, type, value, words) => {
     const track = named(look);
+    looks.push(look.toLowerCase());
     if (!track) {
       missing.push(look);
       return;
@@ -40,11 +42,16 @@ async function plan(bridge, args = {}) {
   step('Double R', 'setTrackPan', { pan: panWidth }, `${pct(panWidth)} right`);
   step('Adlib', 'setTrackVolume', { volume: adlibVolume }, pct(adlibVolume));
 
-  return { steps, missing, busName, bus: named(busName) || null };
+  const bus = named(busName) || null;
+  // "Adlib 2" beside "Adlibs": one track per part is set, so the others are named.
+  const used = new Set([...steps.map((s) => s.track), bus]);
+  const others = tracks.filter((t) => t.name && !used.has(t) && looks.some((look) => t.name.toLowerCase().includes(look)));
+  return { steps, missing, others, busName, bus };
 }
 
 const NOTHING_FOUND = 'A rough mix needs a track with "Lead Vocal", "Double L", "Double R" or "Adlib" in its name, and this session has none. Nothing was changed.';
-const missingWords = (missing) => (missing.length ? ` Not found, so skipped: ${list(missing)}.` : '');
+const missingWords = ({ missing, others }) => (others.length ? ` Left as ${others.length === 1 ? 'it is' : 'they are'}: ${list(others.map((t) => `"${t.name}"`))}.` : '')
+  + (missing.length ? ` Not found, so skipped: ${list(missing)}.` : '');
 // The bridge can't list a track's sends, and a second send would double the level.
 const busThereWords = (bus) => `"${bus.name}" is already there, so I add no sends to it: a second one would double the level. Check in REAPER that each vocal is routed to it.`;
 
@@ -80,7 +87,7 @@ module.exports = {
 
     return {
       workflow: 'roughMix',
-      summary: `Quick rough mix: ${list(p.steps.map((s) => s.words))}. ${p.bus ? busThereWords(p.bus) : `Then a new "${p.busName}" track with a send from each.`}${missingWords(p.missing)}`,
+      summary: `Quick rough mix: ${list(p.steps.map((s) => s.words))}. ${p.bus ? busThereWords(p.bus) : `Then a new "${p.busName}" track with a send from each.`}${missingWords(p)}`,
       requiresConfirmation: true,
       proposedActions,
       checklist: proposedActions.map((a) => a.label),
@@ -106,6 +113,7 @@ module.exports = {
 
     let busPart = p.bus ? busThereWords(p.bus) : '';
     if (!p.bus) {
+      const selected = await bridge.getSelectedTrack();
       const made = await bridge.createTrack({ name: p.busName, color: BUS_COLOR });
       const busId = worked(made) && made.data && made.data.id;
       if (busId) {
@@ -116,13 +124,15 @@ module.exports = {
           executedActions.push({ action: 'createSend', sourceTrackId: track.id, destTrackId: busId });
           sent.push(`"${track.name}"`);
         }
+        // REAPER selects a new track; the next command or take belongs on the one from before.
+        if (selected && selected.data && selected.data.id) await bridge.selectTrack({ trackId: selected.data.id });
         busPart = `Created "${p.busName}"${sent.length ? ` with a send from ${list(sent)}` : ''}.`;
       }
     }
 
     return {
       workflow: 'roughMix',
-      summary: `Quick rough mix: ${done.length ? `${list(done)}. ` : ''}${busPart}${missingWords(p.missing)}`,
+      summary: `Quick rough mix: ${done.length ? `${list(done)}. ` : ''}${busPart}${missingWords(p)}`,
       requiresConfirmation: true,
       proposedActions: [],
       checklist: done,

@@ -29,7 +29,7 @@ describe('describeSections', () => {
     let context;
     try { context = await buildSessionContext(new MockBridge()); } finally { console.log = log; }
     const text = describeSections(context.sections);
-    assert.equal(text, 'Intro (bars 1-16), Verse 1 (bars 16-48), Chorus (bars 48-80)');
+    assert.equal(text, 'Intro (bars 1-10), Verse 1 (bars 10-29), Chorus (bars 29-48)');
     assert.equal(describeSections([{ name: 'Outro', startBar: 96, endBar: null }, { name: 'Tag' }]), 'Outro (from bar 96), Tag');
     assert.equal(describeSections(undefined), '');
   });

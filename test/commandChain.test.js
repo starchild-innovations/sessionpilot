@@ -707,12 +707,32 @@ test('"go to chorus" goes to the Chorus, not the Pre-Chorus before it, and names
   assert.strictEqual(replies().at(-1), 'Done! Went to "Chorus".');
   await type('go to verse');
   assert.strictEqual(replies().at(-1), 'Done! Went to "Verse 1".');
+  await type('go to the pre chorus');
+  assert.strictEqual(replies().at(-1), 'Done! Went to "Pre-Chorus".');
   await say('go to the pre-chorus');
   assert.strictEqual(await cursor(), 32);
   assert.strictEqual(replies().at(-1), 'Done! Went to "Pre-Chorus".');
   bridge._markers = [{ id: 'a', name: 'Pre-Chorus', position: 32 }];
   await say('go to chorus');
   assert.strictEqual(replies().at(-1), 'Done! Went to "Pre-Chorus".', 'the nearest name is said, not the one asked for');
+});
+
+test('typed setup words pick the right thing: a vocal stack, and the plugin for a MIDI track', async () => {
+  const { processMessage } = require('../server/services/chatOrchestrator');
+  const ask = async (text) => processMessage(bridge, text, { sessionId: 'setup-words' });
+  for (const text of ['set up a vocal stack', 'set up a full vocal stack', 'set up my vocals with doubles and adlibs']) {
+    assert.strictEqual((await ask(text)).context.workflow, 'setupLeadDoubleAdlib', text);
+  }
+  assert.strictEqual((await ask('set up my vocal')).context.workflow, 'setupLeadVocal');
+  const midi = async (text) => (await ask(text)).proposedActions[0].args;
+  assert.deepStrictEqual(await midi('create a midi track with serum'), { name: 'serum', instrument: 'serum' });
+  assert.deepStrictEqual(await midi('create a midi track with Vital on it'), { name: 'Vital', instrument: 'Vital' });
+  assert.deepStrictEqual(await midi('create a midi track called Keys with Kontakt 7'), { name: 'Keys', instrument: 'Kontakt 7' });
+  for (const text of ['create a midi track', 'create a midi track with C major chords', 'create a midi track with my keyboard', 'new midi track with a synth']) {
+    assert.deepStrictEqual(await midi(text), { name: 'MIDI Track' }, text);
+  }
+  const marks = (await ask('mark verse at bar 9, pre chorus at 17, chorus at 25')).proposedActions.filter((a) => a.type === 'insertMarker');
+  assert.deepStrictEqual(marks.map((a) => a.args.name), ['verse', 'pre chorus', 'chorus']);
 });
 
 test('a song layout nobody described waits for a yes, also when spoken', async () => {

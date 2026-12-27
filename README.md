@@ -233,7 +233,7 @@ Method signatures use JSON-schema-friendly argument objects.
 | diagnoseLowInputIssue | Check for causes of a low input level, and list what it found |
 | setupHeadphoneMix | Create a "Cue Mix" track with a send from the selected vocal track. In REAPER you add the reverb yourself for now (see below) |
 | compTakes | List a track's takes and say which one plays now |
-| roughMix | Quick rough mix: levels for the lead and adlibs, panned doubles, and a new "Vocal Bus" with a send from each. It finds tracks with Lead Vocal, Double L, Double R or Adlib in their names, and says which it didn't find |
+| roughMix | Quick rough mix: levels for the lead and adlibs, panned doubles, and a new "Vocal Bus" with a send from each. It finds tracks with Lead Vocal, Double L, Double R or Adlib in their names, one for each part, and says which it didn't find and which similar ones it left alone |
 | markSongStructure | Mark verse/chorus/bridge sections with markers and regions |
 | sessionNotes | Add timestamped session notes as markers |
 | preflightCheck | Check that the session is ready to record, list what isn't, and offer to arm the selected track or turn monitoring on |
@@ -295,7 +295,7 @@ With voice control enabled (Web Speech API), you can say:
 - "Pan left" / "Pan right" / "Pan center" / "Pan 50% left"
 - "Set me up to record vocals" / "Punch loop bars 8 to 16"
 - "Preflight check" / "Rough mix" / "Comp takes"
-- "Create a MIDI track" / "Add an instrument track with ReaSynth"
+- "Create a MIDI track" / "Create a MIDI track with Serum" / "Add an instrument track with ReaSynth"
 - "Chord progression with C, Am, F, G" / "Chords using C major and E minor"
 - "Play a C major scale" / "Write A minor pentatonic scale in octave 3"
 - "Write midi notes C4 E4 G4 B4"

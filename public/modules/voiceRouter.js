@@ -548,7 +548,7 @@ window.SessionPilot.VoiceRouter = (() => {
   const MARKER_LEAD_IN = '^(?:(?:ok|okay|so|hey|and|now|alright|well|um+|uh+) )*(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:just )?';
   // "set" and "make" add a marker only with "a"/"new": "make marker 2 red" is an edit.
   const MARKER_MAKE = '(?:(?:add|drop|place|put|insert|create) (?:me )?(?:(?:a|an|another|one more) )?(?:new )?|(?:set|make) (?:me )?(?:(?:a|an|another|one more) (?:new )?|new ))';
-  const MARKER_SECTIONS = 'intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude';
+  const MARKER_SECTIONS = 'intro|verse|pre[- ]?chorus|chorus|hook|bridge|outro|break|solo|interlude';
   // "add a marker track" is about a track, not a marker.
   const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}(?:marker|bookmark)\\b(?! tracks?\\b)|marker (?:here )?(?:called|named) )`);
   // A change to a marker that exists ("delete marker 3", "move marker 2 to bar 40", "clear all
@@ -993,8 +993,8 @@ window.SessionPilot.VoiceRouter = (() => {
     }
 
     // --- Marker navigation ---
-    if (/\b(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)/.test(text)) {
-      const sectionMatch = text.match(/(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?:\s*(\d+))?/);
+    if (/\b(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre[- ]?chorus|chorus|hook|bridge|outro|break|solo|interlude)/.test(text)) {
+      const sectionMatch = text.match(/(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre[- ]?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?:\s*(\d+))?/);
       if (sectionMatch) {
         const name = sectionMatch[2] ? `${sectionMatch[1]} ${sectionMatch[2]}` : sectionMatch[1];
         return {

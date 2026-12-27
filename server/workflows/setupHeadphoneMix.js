@@ -106,6 +106,9 @@ module.exports = {
       ? { action: 'createSend', sourceTrackId, destTrackId: cueBusId, volume: sendVolume }
       : { action: 'createSend', sourceTrackId, destTrackId: cueBusId, note: 'No send was made' });
 
+    // Back to the track that was selected: the next command or take belongs there, not on the bus.
+    if (cueBusId && sourceTrack && sourceTrack.id) await bridge.selectTrack({ trackId: sourceTrack.id });
+
     const sendPart = sendMade
       ? `"${sourceName}" now sends to it.`
       : 'No send was made: select the vocal track and add a send to "Cue Mix" in the REAPER routing window.';

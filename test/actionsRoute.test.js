@@ -261,6 +261,35 @@ test('the headphone mix sends from the vocal track and says when the reverb was 
   assert.deepStrictEqual(cue.fxNames, []);
 });
 
+test('a mix workflow leaves the track selected that was selected before', async () => {
+  for (const name of ['roughMix', 'setupHeadphoneMix']) {
+    const b = freshBridge();
+    const before = (await b.getSelectedTrack()).data.name;
+    const result = await workflowService.executeWorkflow(b, name, {});
+    assert.strictEqual(result.ok, true, result.error);
+    assert.strictEqual((await b.getSelectedTrack()).data.name, before, name);
+  }
+});
+
+test('a rough mix names the tracks it left as they were', async () => {
+  const b = freshBridge();
+  await b.createTrack({ name: 'Adlib 2' });
+  const result = await workflowService.executeWorkflow(b, 'roughMix', {});
+  assert.match(result.data.summary, /"Adlibs" at 70%/);
+  assert.match(result.data.summary, /Left as it is: "Adlib 2"\./);
+});
+
+test('a section of the simulated session is given in the bars it lies on', async () => {
+  const contextBuilder = require('../server/services/contextBuilder');
+  const b = freshBridge();
+  const context = await contextBuilder.buildSessionContext(b);
+  const chorus = context.sections.find((s) => s.name === 'Chorus' && s.source === 'region');
+  const region = (await b.createRegion({ name: 'x', startBar: chorus.startBar, endBar: chorus.endBar })).data;
+  const bar = (60 / context.session.bpm) * 4;
+  assert.ok(Math.abs(region.start - chorus.start) <= bar / 2, `starts at ${region.start}, not ${chorus.start}`);
+  assert.ok(Math.abs(region.end - chorus.end) <= bar / 2, `ends at ${region.end}, not ${chorus.end}`);
+});
+
 test('colour-coding vocals leaves the drum bus alone and tells left from right', async () => {
   const b = freshBridge();
   const drumsBefore = (await b.listTracks()).data.find((t) => t.name === 'Drums Bus').color;

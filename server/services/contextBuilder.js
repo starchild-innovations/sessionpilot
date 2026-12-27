@@ -45,7 +45,9 @@ function firstFiniteNumber(...values) {
   return null;
 }
 
-function buildSectionItem(item, source, timelineUnit, bpm) {
+// Positions are in seconds, in the simulated session too. A bar the bridge names itself
+// (the REAPER script does) wins over one worked out from the tempo.
+function buildSectionItem(item, source, bpm) {
   if (!item || typeof item !== 'object') return null;
 
   const rawStart = item.start !== undefined ? item.start : item.position;
@@ -54,15 +56,11 @@ function buildSectionItem(item, source, timelineUnit, bpm) {
   let startBar = firstFiniteNumber(item.startBar, item.bar);
   let endBar = firstFiniteNumber(item.endBar);
 
-  if (!Number.isFinite(startBar) && timelineUnit === 'bars') {
-    if (Number.isFinite(rawStart)) startBar = Math.max(1, Math.round(rawStart));
-  } else if (!Number.isFinite(startBar)) {
+  if (!Number.isFinite(startBar)) {
     startBar = secondsToBar(rawStart, bpm);
   }
 
-  if (!Number.isFinite(endBar) && timelineUnit === 'bars') {
-    if (Number.isFinite(rawEnd)) endBar = Math.max(startBar || 1, Math.round(rawEnd));
-  } else if (!Number.isFinite(endBar)) {
+  if (!Number.isFinite(endBar)) {
     endBar = secondsToBar(rawEnd, bpm);
   }
 
@@ -77,9 +75,6 @@ function buildSectionItem(item, source, timelineUnit, bpm) {
 }
 
 function buildSections(markers, regions, context) {
-  const timelineUnit = context.connection && context.connection.bridgeType === 'mock'
-    ? 'bars'
-    : 'seconds';
   const bpm = context.session && Number.isFinite(context.session.bpm)
     ? context.session.bpm
     : 120;
@@ -92,7 +87,7 @@ function buildSections(markers, regions, context) {
     : [];
 
   regionList.forEach((region) => {
-    const section = buildSectionItem(region, 'region', timelineUnit, bpm);
+    const section = buildSectionItem(region, 'region', bpm);
     if (section) sections.push(section);
   });
 
@@ -108,7 +103,6 @@ function buildSections(markers, regions, context) {
         end: nextMarker ? nextMarker.position : null
       },
       'marker_span',
-      timelineUnit,
       bpm
     );
 

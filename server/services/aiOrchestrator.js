@@ -37,7 +37,9 @@ const INTENT_PATTERNS = [
   // Vocal setup intents
   {
     patterns: [/set\s*(me\s*)?up.*vocal/i, /create.*lead\s*vocal/i, /new.*vocal\s*track/i, /record\s*vocals?/i, /vocal\s*setup/i],
-    intent: 'setup_lead_vocal', workflow: 'setupLeadVocal', actionType: 'safe_action'
+    intent: 'setup_lead_vocal', workflow: 'setupLeadVocal', actionType: 'safe_action',
+    // "set up a full vocal stack", "set up my vocals with doubles": the stack, below
+    skipIf: (message) => /vocal\s*stack|full\s*vocal|set\s*up.*(?:double|adlib)/i.test(message)
   },
   {
     patterns: [/lead.*double.*adlib/i, /vocal\s*stack/i, /doubles?\s*(and|&)\s*adlib/i, /full\s*vocal/i, /set\s*up.*(lead|double|adlib)/i, /make.*(lead|double|adlib)/i],
@@ -204,7 +206,7 @@ const INTENT_PATTERNS = [
   },
   // Marker navigation ("go to chorus", "jump to verse 2")
   {
-    patterns: [/\bgo\s*to\s*(the\s*)?(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)/i, /\bjump\s*to\s*(the\s*)?(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)/i, /\bgo\s*to\s*marker\s+/i, /\bjump\s*to\s*marker\s+/i],
+    patterns: [/\bgo\s*to\s*(the\s*)?(intro|verse|pre[-\s]?chorus|chorus|hook|bridge|outro|break|solo|interlude)/i, /\bjump\s*to\s*(the\s*)?(intro|verse|pre[-\s]?chorus|chorus|hook|bridge|outro|break|solo|interlude)/i, /\bgo\s*to\s*marker\s+/i, /\bjump\s*to\s*marker\s+/i],
     intent: 'goto_marker', actionType: 'safe_action'
   },
 
@@ -795,6 +797,19 @@ function classifyIntent(message) {
   return workflowMatch;
 }
 
+// "a midi track with Serum": the plugin to load on it. "with C major chords", "with my
+// keyboard" and "with a synth" name no plugin.
+function midiTrackInstrument(message) {
+  const match = message.match(/\bmidi\s*track\b.*?\b(?:with|using)\s+["']?(.+?)["']?(?=\s+(?:on|and|then|at|for|to|in|called|named)\b|[,.!?]|\s*$)/i);
+  if (!match) return null;
+  const name = match[1]
+    .replace(/^(?:(?:an?|the|some|my|no)\s+)+/i, '')
+    .replace(/(?:^|\s+)(?:synth|synthesi[sz]er|plug-?in|vsti?|instrument)s?$/i, '')
+    .trim();
+  if (!name || /\b(?:notes?|chords?|melod(?:y|ies)|beats?|patterns?|scales?|progressions?|riffs?|arp\w*|bars?|names?|colou?rs?|monitoring|inputs?|outputs?|channels?|keyboard|controller|volume|pan)\b/i.test(name)) return null;
+  return name;
+}
+
 // MIDI notes belong on a MIDI or instrument track. With an audio track selected
 // (or none), plan a new MIDI track first: createMidiTrack selects the track it
 // makes, so the insertMidiNotes that follows lands there and not among audio takes.
@@ -908,7 +923,7 @@ function extractArgs(message, intent) {
     case 'mark_song_structure': {
       // Parse section names and bar numbers, e.g. "verse at bar 9, chorus at 25, bridge at 33"
       const sections = [];
-      const sectionPattern = /(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)\s*(?:at\s*)?(?:bar\s*)?(\d+)/gi;
+      const sectionPattern = /(intro|verse|pre[-\s]?chorus|chorus|hook|bridge|outro|break|solo|interlude)\s*(?:at\s*)?(?:bar\s*)?(\d+)/gi;
       let match;
       while ((match = sectionPattern.exec(message)) !== null) {
         sections.push({ name: match[1], startBar: Math.max(1, parseInt(match[2], 10)) });
@@ -1152,6 +1167,13 @@ function extractArgs(message, intent) {
     }
 
     case 'create_midi_track': {
+      const instrument = midiTrackInstrument(message);
+      const quotedName = message.match(/\b(?:called|named)\s*["'](.+?)["']/i);
+      if (quotedName) return { name: quotedName[1].trim(), ...(instrument ? { instrument } : {}) };
+      if (instrument) {
+        const calledMatch = message.match(/\b(?:called|named)\s+(.+?)(?:\s+(?:with|using)\b.*)?$/i);
+        return { ...(calledMatch ? { name: calledMatch[1].trim() } : {}), instrument };
+      }
       const nameMatch = message.match(/(?:midi\s*track|track)\s*(?:called|named)\s*["']?(.+?)["']?\s*$/i);
       if (nameMatch) return { name: nameMatch[1].trim() };
       const quotedMatch = message.match(/["'](.+?)["']/);
@@ -1235,7 +1257,7 @@ function extractArgs(message, intent) {
 
     case 'goto_marker': {
       // Extract marker/section name like "go to chorus", "go to verse 2", "go to marker Bridge"
-      const sectionMatch = message.match(/(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre-?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?:\s*(\d+))?/i);
+      const sectionMatch = message.match(/(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre[-\s]?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?:\s*(\d+))?/i);
       if (sectionMatch) {
         const name = sectionMatch[2] ? `${sectionMatch[1]} ${sectionMatch[2]}` : sectionMatch[1];
         return { name };
@@ -2172,7 +2194,25 @@ async function handleDirectAction(bridge, matched, message) {
       );
     }
 
-    case 'create_midi_track': {
+    case 'create_midi_track':
+    case 'create_instrument_track': {
+      if (matched.intent === 'create_instrument_track' || args.instrument) {
+        const instrumentTrackName = args.name || args.instrument || 'Instrument Track';
+        const instrument = args.instrument || null;
+        return buildResponse(
+          instrument
+            ? `I'll create an instrument track "${instrumentTrackName}" with ${instrument}.`
+            : `I'll create an instrument track called "${instrumentTrackName}". You can load a plugin on it afterwards.`,
+          [{
+            type: 'createMidiTrack',
+            args: { name: instrumentTrackName, instrument },
+            label: `Create instrument track "${instrumentTrackName}"`,
+            requiresConfirmation: false
+          }],
+          matched.actionType,
+          baseContext
+        );
+      }
       const trackName = args.name || 'MIDI Track';
       return buildResponse(
         `I'll create a new MIDI track called "${trackName}".`,
@@ -2180,25 +2220,6 @@ async function handleDirectAction(bridge, matched, message) {
           type: 'createMidiTrack',
           args: { name: trackName },
           label: `Create MIDI track "${trackName}"`,
-          requiresConfirmation: false
-        }],
-        matched.actionType,
-        baseContext
-      );
-    }
-
-    case 'create_instrument_track': {
-      const trackName = args.name || (args.instrument ? args.instrument : 'Instrument Track');
-      const instrument = args.instrument || null;
-      const desc = instrument
-        ? `I'll create an instrument track "${trackName}" with ${instrument}.`
-        : `I'll create an instrument track called "${trackName}". You can load a plugin on it afterwards.`;
-      return buildResponse(
-        desc,
-        [{
-          type: 'createMidiTrack',
-          args: { name: trackName, instrument },
-          label: `Create instrument track "${trackName}"`,
           requiresConfirmation: false
         }],
         matched.actionType,
