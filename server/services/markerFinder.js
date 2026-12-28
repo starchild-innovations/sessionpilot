@@ -2,8 +2,11 @@
 // Which marker or region a name means. "Chorus" is the marker called Chorus, not the
 // Pre-Chorus that comes before it in the song.
 
+const { NUMBER_WORDS } = require('./sectionWords');
+
 function plain(name) {
-  return String(name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return String(name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    .split(' ').map((word) => (Object.hasOwn(NUMBER_WORDS, word) ? String(NUMBER_WORDS[word]) : word)).join(' ');
 }
 
 /**
@@ -25,6 +28,7 @@ function findPlace(said, places = {}) {
   const joined = wanted.replace(/ /g, '');
   const rules = [
     (name) => name === wanted || name.replace(/ /g, '') === joined, // "prechorus" is "Pre-Chorus"
+    (name) => / 1$/.test(wanted) && name === wanted.slice(0, -2), // "chorus 1" is a plain "Chorus"
     (name) => name.startsWith(`${wanted} `),
     (name) => name.includes(wanted)
   ];

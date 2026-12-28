@@ -60,6 +60,14 @@ window.SessionPilot.PendingActions = (() => {
     );
   }
 
+  // "Play from the chorus": what each step reported ('Went to "Chorus".'), then what started.
+  function planDoneMessage(pending, result) {
+    const done = pending.context && pending.context.doneMessage;
+    if (!done) return null;
+    const said = ((result && result.results) || []).map((step) => step && step.data && step.data.summary).filter(Boolean);
+    return `Done! ${[...said, done].join(' ')}`;
+  }
+
   async function executeStepPlan(pending, options = {}) {
     const total = pending.actions.length;
     const result = await window.SessionPilot.ActionQueue.executePlan(pending.actions, { label: options.label });
@@ -70,7 +78,7 @@ window.SessionPilot.PendingActions = (() => {
     }
 
     if (result.ok !== false) {
-      State().addChatMessage('assistant', `Done! Completed all ${total} steps of the plan.`);
+      State().addChatMessage('assistant', planDoneMessage(pending, result) || `Done! Completed all ${total} steps of the plan.`);
     } else {
       const failedStep = typeof result.failedAt === 'number' ? result.failedAt + 1 : '?';
       State().addChatMessage(
@@ -81,6 +89,83 @@ window.SessionPilot.PendingActions = (() => {
 
     WS().refresh();
     return result;
+  }
+
+  // What a command has just changed: the selected track, and a track's level, pan, mute or
+  // solo. REAPER's next update can be a moment old, and "select the bass", "mute it" said
+  // quickly muted the track selected before. So the page takes the change from the result,
+  // and keeps it until an update agrees or HOLD_MS has passed.
+  const HOLD_MS = 1500;
+  const SELECTS = new Set(['selectTrack', 'createTrack', 'createMidiTrack', 'duplicateTrack']);
+  const TRACK_FIELDS = {
+    setTrackVolume: (args) => ({ volume: Number(args.volume) }),
+    setTrackPan: (args) => ({ pan: Number(args.pan) }),
+    muteTrack: (args) => ({ isMuted: args.enabled !== false }),
+    soloTrack: (args) => ({ isSolo: args.enabled !== false })
+  };
+  let heldSelection = null; // { track, until }
+  let heldFields = []; // { id, name, fields, until }
+
+  const isTrack = (track, held) => Boolean(track) && track.id === held.id && (track.name || '') === held.name;
+
+  function holdSelection(track) {
+    heldSelection = track && track.id ? { track, until: Date.now() + HOLD_MS } : null;
+  }
+
+  function noteResult(payload, result) {
+    if (!payload || !payload.actionType || !result || result.ok === false) return;
+    const { actionType } = payload;
+    const args = payload.args || {};
+    if (SELECTS.has(actionType)) {
+      const track = result.data;
+      if (!track || !track.id) return;
+      // A new track moves the ids below it (they are positions in REAPER).
+      if (actionType !== 'selectTrack') heldFields = [];
+      holdSelection(track);
+      State().set('selectedTrack', track);
+      return;
+    }
+    if (!Object.hasOwn(TRACK_FIELDS, actionType) || !args.trackId) return;
+    const tracks = State().get('tracks') || [];
+    const track = tracks.find((tr) => tr.id === args.trackId);
+    if (!track || (args.expect && args.expect.trackName !== (track.name || ''))) return;
+    const fields = TRACK_FIELDS[actionType](args);
+    heldFields.push({ id: track.id, name: track.name || '', fields, until: Date.now() + HOLD_MS });
+    State().set('tracks', tracks.map(withFields));
+    const selected = State().get('selectedTrack');
+    if (selected) State().set('selectedTrack', withFields(selected));
+  }
+
+  function withFields(track) {
+    return heldFields.filter((held) => isTrack(track, held)).reduce((tr, held) => ({ ...tr, ...held.fields }), track);
+  }
+
+  // An update from the server, with what is still being held put back over it.
+  function withHeld(data) {
+    const now = Date.now();
+    const out = { ...data };
+    heldFields = heldFields.filter((held) => held.until > now);
+    if (Array.isArray(out.tracks)) out.tracks = out.tracks.map(withFields);
+    if (out.selectedTrack !== undefined) {
+      if (heldSelection && heldSelection.until > now) {
+        const { track } = heldSelection;
+        if (isTrack(out.selectedTrack, { id: track.id, name: track.name || '' })) heldSelection = null;
+        else out.selectedTrack = track;
+      }
+      out.selectedTrack = out.selectedTrack && withFields(out.selectedTrack);
+    }
+    return out;
+  }
+
+  // A workflow may have made and selected a track of its own: ask what is selected now.
+  async function readSession() {
+    try {
+      const [tracks, selected] = await Promise.all([API().getTracks(), API().getSelectedTrack()]);
+      if (tracks && tracks.ok !== false && Array.isArray(tracks.data)) State().set('tracks', withHeld({ tracks: tracks.data }).tracks);
+      if (selected && selected.ok !== false && selected.data !== undefined) {
+        State().set('selectedTrack', withHeld({ selectedTrack: selected.data }).selectedTrack);
+      }
+    } catch (_e) { /* the next update brings it */ }
   }
 
   // Proposals being carried out right now, so that "yes" typed just after the click
@@ -124,6 +209,11 @@ window.SessionPilot.PendingActions = (() => {
       'Pending action';
 
     const result = await API().executeAction(payload);
+    noteResult(payload, result);
+    if (payload.workflow && result.ok !== false && typeof API().getSelectedTrack === 'function') {
+      if (heldSelection) heldSelection = null;
+      await readSession();
+    }
     if (!options.keepWaiting) {
       State().set('pendingActions', []);
 
@@ -208,6 +298,10 @@ window.SessionPilot.PendingActions = (() => {
   }
 
   return {
+    holdSelection,
+    noteResult,
+    withHeld,
+    planDoneMessage,
     transportRolling,
     stopTransport,
     extractActionArgs,

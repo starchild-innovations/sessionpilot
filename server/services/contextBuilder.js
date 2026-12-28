@@ -74,13 +74,18 @@ function buildSectionItem(item, source, bpm) {
   };
 }
 
+// Markers the punch-in setup leaves behind. They are not parts of the song, and must not
+// end the section they stand in.
+const PUNCH_MARKER = /^punch (?:start|end)$/i;
+
 function buildSections(markers, regions, context) {
   const bpm = context.session && Number.isFinite(context.session.bpm)
     ? context.session.bpm
     : 120;
   const sections = [];
   const markerList = Array.isArray(markers)
-    ? [...markers].sort((a, b) => (a.position || 0) - (b.position || 0))
+    ? markers.filter((marker) => marker && !PUNCH_MARKER.test(String(marker.name || '').trim()))
+      .sort((a, b) => (a.position || 0) - (b.position || 0))
     : [];
   const regionList = Array.isArray(regions)
     ? [...regions].sort((a, b) => (a.start || 0) - (b.start || 0))
@@ -92,7 +97,8 @@ function buildSections(markers, regions, context) {
   });
 
   markerList.forEach((marker, index) => {
-    const nextMarker = markerList[index + 1] || null;
+    // The next marker further on: two markers at one place do not make a section of no length.
+    const nextMarker = markerList.slice(index + 1).find((later) => (later.position || 0) > (marker.position || 0)) || null;
     const markerSpan = buildSectionItem(
       {
         name: marker.name,

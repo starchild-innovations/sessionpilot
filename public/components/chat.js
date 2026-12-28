@@ -201,7 +201,11 @@ window.SessionPilot.Chat = (() => {
               // steps after the first aren't silently dropped. (A workflow's
               // steps are a preview; the workflow itself runs below.)
               const planResult = await window.SessionPilot.ActionQueue.executePlan(pending.actions, { label });
-              State().set('pendingActions', []);
+              // "Play from the chorus" leaves a waiting proposal where it is, like "play".
+              if (!context.doneMessage) State().set('pendingActions', []);
+              const doneWords = planResult && planResult.ok !== false && PendingActions().planDoneMessage(pending, planResult);
+              if (doneWords) State().addChatMessage('assistant', doneWords);
+              if (window.SessionPilot.WS) window.SessionPilot.WS.refresh();
               // Lets a spoken chain know whether this part ran before it goes on.
               response.clientExecuted = Boolean(planResult && planResult.ok !== false);
               response.stepsRun = planSteps(pending);
@@ -213,7 +217,7 @@ window.SessionPilot.Chat = (() => {
                 );
               }
             } else {
-              const result = await PendingActions().execute(pending, { label, successMessage: context.doneMessage });
+              const result = await PendingActions().execute(pending, { label, successMessage: context.doneMessage, keepWaiting: !(pending.context && pending.context.workflow) });
               response.clientExecuted = Boolean(result && result.ok !== false);
               response.stepsRun = planSteps(pending);
             }

@@ -101,7 +101,7 @@ module.exports = {
 
     return {
       workflow: 'preparePunchIn',
-      summary: `Prepare punch-in recording from bar ${startBar} to bar ${endBar}.`,
+      summary: `Punch-in ready over bars ${startBar}-${endBar}: the track is armed with monitoring on. Press record when you're ready.`,
       requiresConfirmation: false,
       proposedActions: [],
       checklist: [

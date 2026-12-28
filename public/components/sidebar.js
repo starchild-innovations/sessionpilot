@@ -95,6 +95,7 @@ window.SessionPilot.Sidebar = (() => {
         const idx = parseInt(row.dataset.trackIndex, 10);
         const track = tracks.find(t => (t.index != null ? t.index : tracks.indexOf(t)) === idx);
         if (track) {
+          window.SessionPilot.PendingActions.holdSelection(track);
           State().set('selectedTrack', track);
           renderTrackList(tracks); // re-render to update highlight
           selectInReaper(track);
@@ -115,6 +116,7 @@ window.SessionPilot.Sidebar = (() => {
       if (result.ok === false) throw new Error(result.error || 'REAPER did not confirm it.');
     } catch (e) {
       console.error('Selecting the track failed:', e);
+      window.SessionPilot.PendingActions.holdSelection(null);
       State().addChatMessage('assistant', `I could not select "${track.name || 'that track'}": ${e.message}`);
     }
     window.SessionPilot.WS.refresh();

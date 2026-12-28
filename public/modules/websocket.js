@@ -99,6 +99,11 @@ window.SessionPilot.WS = (() => {
     lastPong = Date.now();
     State().set('wsStale', false);
 
+    // An update that left before the last command took hold does not undo what it changed.
+    if (/^(?:initial_state|session_update|track_update)$/.test(msg.type) && msg.data) {
+      msg = { ...msg, data: window.SessionPilot.PendingActions.withHeld(msg.data) };
+    }
+
     switch (msg.type) {
       case 'pong':
         // Handled above

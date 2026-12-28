@@ -746,3 +746,166 @@ test('a song layout nobody described waits for a yes, also when spoken', async (
   await say('mark verse at bar 9, chorus at bar 25');
   assert.strictEqual(await count(), before + 2, 'sections that were named are added at once');
 });
+
+// ── Sections, places and quick follow-ups ───────────────────────────────────
+const barSeconds = (bar) => (bar - 1) * 4 * 60 / bridge._bpm;
+const barAt = (seconds) => Math.round(seconds * bridge._bpm / 240) + 1;
+function songMap(...list) {
+  bridge._markers = list.map(([name, bar], i) => ({ id: `m${i}`, name, position: barSeconds(bar) }));
+  bridge._regions = [];
+}
+const calls = () => executed.map((p) => p.workflow || p.actionType);
+
+test('"mark verse 1 at bar 9" marks bar 9, typed and spoken, and keeps the section\'s number', async () => {
+  bridge._markers = [];
+  bridge._regions = [];
+  await say('mark verse 1 at bar 9 and chorus 1 at bar 25');
+  const { markers, regions } = (await bridge.getMarkersAndRegions()).data;
+  assert.deepStrictEqual(markers.map((m) => [m.name, barAt(m.position)]), [['verse 1', 9], ['chorus 1', 25]]);
+  assert.deepStrictEqual(regions.map((r) => [barAt(r.start), barAt(r.end)]), [[9, 25]]);
+
+  const { extractArgs } = require('../server/services/aiOrchestrator');
+  const read = (text) => (extractArgs(text, 'mark_song_structure').sections || []).map((s) => `${s.name}@${s.startBar}`).join();
+  assert.strictEqual(read('mark verse two at bar 41'), 'verse 2@41');
+  assert.strictEqual(read('mark the second chorus at bar 57'), 'chorus 2@57');
+  assert.strictEqual(read('intro bar 1, verse 1 bar 9, chorus 1 bar 25, verse 2 bar 41'), 'intro@1,verse 1@9,chorus 1@25,verse 2@41');
+  assert.strictEqual(read('mark verse 9, chorus 25, bridge 33'), 'verse@9,chorus@25,bridge@33');
+  assert.strictEqual(read('mark verse 1, chorus 1, verse 2, chorus 2'), '');
+  await type('mark verse 2');
+  assert.strictEqual(replies().at(-1), 'Which bar does verse 2 start at? Say it like "mark verse 2 at bar 41".');
+});
+
+test('a punch on a numbered section uses that section, and a second punch keeps its length', async () => {
+  songMap(['Verse 1', 9], ['Chorus', 25], ['Verse 2', 41], ['Bridge', 57], ['Outro', 73]);
+  await say('loop verse 2');
+  assert.deepStrictEqual(executed.at(-1).args, { startBar: 41, endBar: 57 });
+  await say('punch in on the bridge');
+  assert.deepStrictEqual([executed.at(-1).workflow, executed.at(-1).args], ['preparePunchIn', { startBar: 57, endBar: 73 }]);
+  await say('loop the bridge');
+  assert.deepStrictEqual(executed.at(-1).args, { startBar: 57, endBar: 73 }, 'the "Punch Start" marker does not end the bridge');
+  const ran = executed.length;
+  await say('loop verse 3');
+  assert.match(replies().at(-1), /couldn't match "verse 3"/);
+  assert.strictEqual(executed.length, ran);
+});
+
+test('"play from the chorus" and "start recording at bar 9" go there first, and say so', async () => {
+  songMap(['Verse 1', 9], ['Chorus', 25]);
+  const cursor = async () => (await transport()).playCursor;
+  await say('play from the chorus');
+  assert.deepStrictEqual(calls(), ['goToMarker', 'play']);
+  assert.strictEqual(await cursor(), barSeconds(25));
+  assert.strictEqual(replies().at(-1), 'Done! Went to "Chorus". Playback started there.');
+  await say('stop');
+  executed.length = 0;
+
+  await type('start recording at bar 9');
+  assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.label), ['Go to bar 9', 'Start recording']);
+  await type('yes');
+  assert.strictEqual(await cursor(), barSeconds(9));
+  assert.strictEqual((await transport()).state, 'recording');
+  assert.strictEqual(replies().at(-1), 'Done! Recording started from bar 9.');
+  await say('stop');
+  executed.length = 0;
+
+  await say('play from the bridge');
+  assert.deepStrictEqual(calls(), ['goToMarker'], 'no Bridge is marked, so nothing plays');
+  assert.match(replies().at(-1), /No marker or region found matching "bridge"/);
+  await say('play from the second to last bit');
+  assert.match(replies().at(-1), /^I didn't catch where to start, so nothing was started\./);
+  assert.strictEqual((await transport()).state, 'stopped');
+  await type('play from here');
+  assert.deepStrictEqual(store.pendingActions.actions.map((a) => a.type), ['play']);
+});
+
+test('"go to verse two" is Verse 2, typed and spoken', async () => {
+  songMap(['Verse 1', 9], ['Chorus', 25], ['Verse Two', 41]);
+  for (const go of [say, type]) {
+    await go('go to verse two');
+    assert.strictEqual(replies().at(-1), 'Done! Went to "Verse Two".');
+    await go('go to chorus one');
+    assert.strictEqual(replies().at(-1), 'Done! Went to "Chorus".');
+    await go('go to verse 3');
+    assert.match(replies().at(-1), /No marker or region found matching "verse 3"/);
+  }
+});
+
+test('a spoken "mute it" follows a select, a new track or a copy said just before', async () => {
+  const mutedNames = async () => (await bridge.listTracks()).data.filter((t) => t.isMuted).map((t) => t.name);
+  // The page is told nothing new in between: no syncTracks() here.
+  recognizer.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: 'select the bass' }], { isFinal: true })] });
+  await say('mute it');
+  assert.deepStrictEqual(await mutedNames(), ['Bass Synth']);
+  await say('create a new audio track called Harmony');
+  await say('arm it');
+  assert.strictEqual((await selected()).name, 'Harmony');
+  assert.strictEqual((await selected()).isArmed, true);
+  await say('duplicate the drums');
+  await say('mute it');
+  assert.deepStrictEqual(await mutedNames(), ['Drums Bus (Copy)', 'Bass Synth']);
+});
+
+test('an update that is a moment old does not undo what a command just changed', async () => {
+  const old = { tracks: store.tracks, selectedTrack: store.selectedTrack };
+  await say('select the bass');
+  await say('turn up the bass');
+  await say('turn up the bass');
+  const seen = SP.PendingActions.withHeld(old);
+  assert.strictEqual(seen.selectedTrack.name, 'Bass Synth');
+  assert.strictEqual(Math.round(seen.tracks.find((t) => t.name === 'Bass Synth').volume * 100), 120, 'each step counts from the last');
+  // Once REAPER agrees, its later updates are followed again.
+  const now = (await bridge.listTracks()).data;
+  SP.PendingActions.withHeld({ selectedTrack: now.find((t) => t.isSelected) });
+  assert.strictEqual(SP.PendingActions.withHeld(old).selectedTrack.name, old.selectedTrack.name);
+});
+
+test('spoken "louder" reads a fader at 0 as 0, asks before a big jump, and never turns a track down', async () => {
+  const lead = store.selectedTrack;
+  const level = async () => (await selected()).volume;
+  await bridge.setTrackVolume({ trackId: lead.id, volume: 0 });
+  await syncTracks();
+  await say('louder');
+  assert.strictEqual(await level(), 0);
+  assert.match(replies().at(-1), /^Raise "Lead Vocal" from 0% to 10%\?/);
+  await say('cancel');
+  await bridge.setTrackVolume({ trackId: lead.id, volume: 3 });
+  await syncTracks();
+  for (const ask of [say, type]) {
+    await ask('turn it up');
+    assert.match(replies().at(-1), /already at 300%/);
+    assert.strictEqual(await level(), 3);
+  }
+});
+
+test('mute and solo for one part of the song change nothing and say why; a track with that name still works', async () => {
+  for (const ask of [say, type]) {
+    await ask('mute the bass for the chorus');
+    assert.match(replies().at(-1), /^I can only mute a track for the whole song/);
+  }
+  assert.deepStrictEqual(executed, []);
+  await bridge.createTrack({ name: 'Chorus Pad' });
+  await syncTracks();
+  await say('mute the chorus pad');
+  assert.strictEqual((await bridge.listTracks()).data.find((t) => t.name === 'Chorus Pad').isMuted, true);
+});
+
+test('"pan the bass left 30" is 30%, typed and spoken', async () => {
+  const pan = async () => (await bridge.listTracks()).data.find((t) => t.name === 'Bass Synth').pan;
+  await say('pan the bass left 30');
+  assert.strictEqual(await pan(), -0.3);
+  await type('pan the bass right 40');
+  await type('yes');
+  assert.strictEqual(await pan(), 0.4);
+});
+
+test('a spoken command about one track leaves a typed proposal waiting', async () => {
+  await type('rough mix');
+  const waiting = store.pendingActions;
+  assert.ok(waiting.actions.length > 1);
+  await say('mute the bass');
+  await say('turn the drums down 2 db');
+  assert.strictEqual(store.pendingActions, waiting);
+  await say('yes');
+  assert.strictEqual(executed.at(-1).workflow, 'roughMix');
+  assert.deepStrictEqual(store.pendingActions, []);
+});

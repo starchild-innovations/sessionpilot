@@ -246,7 +246,7 @@ A workflow you type is shown first and runs as a whole when you confirm it. Some
 
 ## Direct Actions
 
-These actions have no workflow preview. Spoken, a safe action runs at once. Typed, these run at once too, in both modes, when the message is that command and nothing else: play, stop, pause, record, go to a bar, a section, the start or the end, arm, disarm, monitoring, mute, solo, undo and redo. Anything else you type is shown as a proposed action and runs when you click **Execute All** or type "yes"; type "cancel" to drop it. SessionPilot changes one track at a time: a command that names two tracks, or something that isn't a track ("mute the chorus"), changes nothing and is asked about. While REAPER is playing or recording, "stop" always means the transport:
+These actions have no workflow preview. Spoken, a safe action runs at once. Typed, these run at once too, in both modes, when the message is that command and nothing else: play, stop, pause, record, go to a bar, a section, the start or the end, arm, disarm, monitoring, mute, solo, undo and redo. Anything else you type is shown as a proposed action and runs when you click **Execute All** or type "yes"; type "cancel" to drop it. SessionPilot changes one track at a time: a command that names two tracks, or something that isn't a track ("mute the chorus"), changes nothing and is asked about. Mute and solo hold for the whole song, so "mute the bass for the chorus" changes nothing and says so. While REAPER is playing or recording, "stop" always means the transport:
 
 | Action | Description |
 |--------|-------------|
@@ -290,6 +290,9 @@ With voice control enabled (Web Speech API), you can say:
 - "Hit play" / "Stop" / "Pause" / "Hit record" / "Roll tape"
 - "Go to start" / "From the top" / "Go to bar 16"
 - "Go to chorus" / "Go to verse 2" / "Jump to marker Bridge"
+- "Play from the chorus" / "Play from bar 17" / "Start recording at bar 9" (the cursor goes there first)
+- "Punch in on the chorus" / "Loop verse 2" (a section you have marked; one that isn't marked is asked about)
+- "Mark verse 1 at bar 9 and chorus 1 at bar 25"
 - "Arm this track" / "Disarm" / "Solo" / "Mute"
 - "Volume up" / "Louder" / "Volume 80%" / "Turn down"
 - "Pan left" / "Pan right" / "Pan center" / "Pan 50% left"

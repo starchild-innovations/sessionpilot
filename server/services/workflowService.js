@@ -51,6 +51,59 @@ function watchBridge(bridge) {
   };
 }
 
+// Bars and sections a workflow is given, checked before anything is shown or run: Claude and
+// direct API callers can leave them out or send something else, and "bars undefined-undefined"
+// must never be a plan. Returns { args } (tidied) or { error } in words for the chat.
+const isGiven = (value) => value !== undefined && value !== null;
+function barNumber(value) {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+function checkWorkflowArgs(name, given) {
+  const args = { ...(given || {}) };
+  if (name === 'quickPunchLoop' || name === 'preparePunchIn') {
+    const example = name === 'quickPunchLoop' ? 'punch loop bars 8 to 16' : 'punch in bars 8 to 16';
+    const ask = { error: `Which bars? Give a first bar and a later last bar, like "${example}". Nothing was changed.` };
+    for (const key of ['startBar', 'endBar']) {
+      if (!isGiven(args[key])) {
+        if (name === 'quickPunchLoop') return ask;
+        delete args[key]; // a punch-in without bars has its own default
+        continue;
+      }
+      args[key] = barNumber(args[key]);
+      if (args[key] === null) return ask;
+    }
+    if (isGiven(args.endBar) && args.endBar <= (isGiven(args.startBar) ? args.startBar : 1)) return ask;
+    if (isGiven(args.preRollBeats)) {
+      const beats = Number(args.preRollBeats);
+      if (!Number.isFinite(beats) || beats < 0) return { error: 'The pre-roll needs a number of beats. Nothing was changed.' };
+      args.preRollBeats = beats;
+    } else {
+      delete args.preRollBeats;
+    }
+  }
+  if (name === 'markSongStructure' && isGiven(args.sections)) {
+    const sections = [];
+    for (const section of Array.isArray(args.sections) ? args.sections : []) {
+      const label = section && typeof section.name === 'string' ? section.name.trim() : '';
+      const startBar = section ? barNumber(isGiven(section.startBar) ? section.startBar : section.bar) : null;
+      if (!label || startBar === null) {
+        return { error: `Which bar does ${label ? `"${label}"` : 'each section'} start at? Say it like "verse 1 at bar 9, chorus at bar 25". Nothing was changed.` };
+      }
+      sections.push({ ...section, name: label, startBar });
+    }
+    if (!sections.length) return { error: 'Which sections, and at which bars? Say it like "verse 1 at bar 9, chorus at bar 25". Nothing was changed.' };
+    // In the order of the song, so that each region runs forwards to the next section.
+    args.sections = sections.sort((a, b) => a.startBar - b.startBar);
+  }
+  return { args };
+}
+
+// "createSend" in words, for a message about a step that failed.
+function stepWords(method) {
+  return String(method).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/\bfx\b/g, 'FX').replace(/\bmidi\b/g, 'MIDI');
+}
+
 const RUNNING_WORKFLOWS = new Set();
 
 // The names people see (mostly the Quick Actions button labels), for replies.
@@ -80,11 +133,14 @@ function workflowLabel(name) {
 
 module.exports = {
   workflowLabel,
+  stepWords,
 
   async previewWorkflow(bridge, workflowName, args = {}) {
     const wf = getWorkflow(workflowName);
     if (!wf) return { ok: false, error: 'Unknown workflow: ' + workflowName };
-    const result = await wf.preview(bridge, args);
+    const checked = checkWorkflowArgs(workflowName, args);
+    if (checked.error) return { ok: false, badArgs: true, error: checked.error };
+    const result = await wf.preview(bridge, checked.args);
     actionLog.logProposal({ actions: result.proposedActions, source: workflowName });
     return { ok: true, data: result };
   },
@@ -94,6 +150,8 @@ module.exports = {
   // the first run's in the same REAPER session.
   async executeWorkflow(bridge, workflowName, args = {}, options = {}) {
     if (!getWorkflow(workflowName)) return { ok: false, error: 'Unknown workflow: ' + workflowName };
+    const checked = checkWorkflowArgs(workflowName, args);
+    if (checked.error) return { ok: false, badArgs: true, error: checked.error };
     if (RUNNING_WORKFLOWS.size > 0) {
       const running = [...RUNNING_WORKFLOWS][0];
       if (running === workflowName) {
@@ -103,7 +161,7 @@ module.exports = {
     }
     RUNNING_WORKFLOWS.add(workflowName);
     try {
-      return await this._executeWorkflow(bridge, workflowName, args, options);
+      return await this._executeWorkflow(bridge, workflowName, checked.args, options);
     } finally {
       RUNNING_WORKFLOWS.delete(workflowName);
     }
@@ -153,8 +211,8 @@ module.exports = {
     if (problems.length) {
       const first = problems[0];
       const error = watched.stopped
-        ? `REAPER stopped answering at "${first.method}" (${first.error}), so the rest of "${workflowName}" was not run. Check that REAPER and the bridge script are running, look at what was changed, then try again.`
-        : `"${workflowName}" was only partly done: ${problems.length} step${problems.length === 1 ? '' : 's'} did not work. First problem: ${first.method}: ${first.error}`;
+        ? `REAPER stopped answering at "${stepWords(first.method)}" (${first.error}), so the rest of "${workflowLabel(workflowName)}" was not run. Check that REAPER and the bridge script are running, look at what was changed, then try again.`
+        : `"${workflowLabel(workflowName)}" was only partly done: ${problems.length} step${problems.length === 1 ? '' : 's'} did not work. First problem: ${stepWords(first.method)}: ${first.error}`;
       return { ok: false, error, errors: problems.map((p) => `${p.method}: ${p.error}`), data: result };
     }
 

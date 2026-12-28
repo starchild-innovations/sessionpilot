@@ -4,6 +4,8 @@
 // longer ("stop muting the drums", "mute the bass when the chorus starts") is still
 // shown first, because the one command found in it may not be all that was meant.
 
+const { NUMBER } = require('./sectionWords');
+
 // Intents cheap and unambiguous enough to always run deterministically,
 // even in AI mode (instant + free) - no need to round-trip through the agent.
 const FAST_PATH_INTENTS = new Set([
@@ -25,7 +27,7 @@ const WHOLE = {
   transport_goto_start: /^(?:(?:go|jump)(?: back)? to (?:the )?(?:start|beginning|top)|(?:go to |jump to )?(?:the )?top of (?:the )?(?:song|project|session)|rewind to (?:the )?(?:start|beginning)|(?:go|take it) from the top|from the top|go to bar 1)(?: of (?:the )?(?:song|project|session))?$/,
   transport_goto_end: /^(?:go|jump) to (?:the )?end(?: of (?:the )?(?:song|project|session))?$/,
   transport_goto_bar: /^(?:(?:go|jump|move|skip)(?: the cursor)? to )?(?:the )?bar \d+$/,
-  goto_marker: /^(?:go|jump) to (?:the )?(?:marker \S.*|(?:intro|verse|pre ?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?: \d+)?)$/,
+  goto_marker: new RegExp(`^(?:go|jump) to (?:the )?(?:marker \\S.*|(?:intro|verse|pre ?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?: (?:${NUMBER}))?)$`),
   undo: /^(?:undo(?: (?:it|that|this|(?:the |that |my )?last(?: (?:one|thing|step|action|change|edit))?))?|take (?:that|it) back)$/,
   redo: /^redo(?: (?:it|that|this|(?:the |that )?last(?: (?:one|thing|step|action|change|edit))?))?$/
 };

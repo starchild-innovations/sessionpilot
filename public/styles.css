@@ -809,6 +809,20 @@ body {
   gap: 8px;
 }
 
+/* A plan of several steps: the numbers stay inside the panel, and a long plan scrolls. */
+.action-plan-list {
+  margin: 0 0 10px;
+  padding-left: 26px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.action-plan-step {
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 /* ----- Right Panel ----- */
 #right-panel {
   display: flex;
@@ -1467,7 +1481,12 @@ body {
 @media (max-width: 900px) {
   #main-layout {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto minmax(min-content, 1fr) auto;
+    overflow-y: auto; /* a proposal under the chat box makes the page longer, not the box smaller */
+  }
+
+  #chat-panel {
+    flex: 1 0 270px;
   }
 
   #sidebar {

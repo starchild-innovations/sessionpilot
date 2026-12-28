@@ -15,6 +15,13 @@ const BLOCKED_WHILE_RECORDING = new Set([
 const BLOCKED_ACTION_TYPES_WHILE_RECORDING = new Set([
   'renderProject', 'renderStems', 'removeFx', 'setFxPreset', 'loadTrackTemplate'
 ]);
+const RECORDING_WORDS = {
+  renderProject: 'render the project',
+  renderStems: 'render stems',
+  removeFx: 'remove a plugin',
+  setFxPreset: 'load a plugin preset',
+  loadTrackTemplate: 'load a track template'
+};
 // "FX Chain" also lists plugins, which is fine at any time; removing one is not.
 function blockedWorkflow(workflow, args) {
   return BLOCKED_WHILE_RECORDING.has(workflow)
@@ -64,21 +71,9 @@ const DIRECT_ACTION_MAP = {
     bridge.armTrack({ trackId: await resolveTrackId(bridge, args) }),
   disarmTrack: async (bridge, args) =>
     bridge.disarmTrack({ trackId: await resolveTrackId(bridge, args) }),
-  toggleMonitoring: async (bridge, args) =>
-    bridge.toggleMonitoring({
-      trackId: await resolveTrackId(bridge, args),
-      enabled: args.enabled !== false
-    }),
-  muteTrack: async (bridge, args) =>
-    bridge.muteTrack({
-      trackId: await resolveTrackId(bridge, args),
-      enabled: args.enabled !== false
-    }),
-  soloTrack: async (bridge, args) =>
-    bridge.soloTrack({
-      trackId: await resolveTrackId(bridge, args),
-      enabled: args.enabled !== false
-    }),
+  toggleMonitoring: switchAction('toggleMonitoring', 'enabled'),
+  muteTrack: switchAction('muteTrack', 'enabled'),
+  soloTrack: switchAction('soloTrack', 'enabled'),
   duplicateTrack: async (bridge, args) =>
     bridge.duplicateTrack({
       trackId: await resolveTrackId(bridge, args),
@@ -91,14 +86,11 @@ const DIRECT_ACTION_MAP = {
     if (where.error) return refused(where.error);
     return bridge.insertMarker({ name: args.name, ...where });
   },
-  createRegion: async (bridge, args) =>
-    bridge.createRegion({
-      name: args.name,
-      start: args.start,
-      end: args.end,
-      startBar: args.startBar,
-      endBar: args.endBar
-    }),
+  createRegion: async (bridge, args) => {
+    const where = regionArgs(args);
+    if (where.error) return refused(where.error);
+    return bridge.createRegion({ name: args.name, ...where });
+  },
   loadTrackTemplate: async (bridge, args) =>
     bridge.loadTrackTemplate({
       trackId: await resolveTrackId(bridge, args),
@@ -147,17 +139,19 @@ const DIRECT_ACTION_MAP = {
   redo: async (bridge) => bridge.redo(),
   getTrackFx: async (bridge, args) =>
     bridge.getTrackFx({ trackId: await resolveTrackId(bridge, args) }),
-  removeFx: async (bridge, args) =>
-    bridge.removeFx({
-      trackId: await resolveTrackId(bridge, args),
-      fxIndex: args.fxIndex
-    }),
-  toggleFxBypass: async (bridge, args) =>
-    bridge.toggleFxBypass({
-      trackId: await resolveTrackId(bridge, args),
-      fxIndex: args.fxIndex,
-      bypassed: args.bypassed !== false
-    }),
+  // Without a plugin's place both bridges would take the first one on the track.
+  removeFx: async (bridge, args) => {
+    const fxIndex = slotArg(args.fxIndex);
+    if (fxIndex === null) return refused('removeFx needs fxIndex, the place of the plugin on the track (0 is the first). Nothing was removed.');
+    return bridge.removeFx({ trackId: await resolveTrackId(bridge, args), fxIndex });
+  },
+  toggleFxBypass: async (bridge, args) => {
+    const fxIndex = slotArg(args.fxIndex);
+    const bypassed = switchArg(args.bypassed);
+    if (fxIndex === null) return refused('toggleFxBypass needs fxIndex, the place of the plugin on the track (0 is the first). Nothing was changed.');
+    if (bypassed === null) return refused('toggleFxBypass needs bypassed to be true or false. Nothing was changed.');
+    return bridge.toggleFxBypass({ trackId: await resolveTrackId(bridge, args), fxIndex, bypassed });
+  },
   renderProject: async (bridge, args) => bridge.renderProject(args),
   renderStems: async (bridge, args) => bridge.renderStems(args),
   // FX parameter control
@@ -177,12 +171,11 @@ const DIRECT_ACTION_MAP = {
       value: args.value
     });
   },
-  setFxPreset: async (bridge, args) =>
-    bridge.setFxPreset({
-      trackId: await resolveTrackId(bridge, args),
-      fxIndex: args.fxIndex,
-      presetName: args.presetName
-    }),
+  setFxPreset: async (bridge, args) => {
+    const fxIndex = slotArg(args.fxIndex);
+    if (fxIndex === null) return refused('setFxPreset needs fxIndex, the place of the plugin on the track (0 is the first). Nothing was changed.');
+    return bridge.setFxPreset({ trackId: await resolveTrackId(bridge, args), fxIndex, presetName: args.presetName });
+  },
   // MIDI / instrument tracks
   createMidiTrack: async (bridge, args) => {
     const made = await bridge.createMidiTrack({
@@ -275,6 +268,39 @@ function numberArg(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
   return null;
+}
+
+// A plugin's place on its track: 0 or more, or null.
+function slotArg(value) {
+  const n = numberArg(value);
+  return n !== null && Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+// On or off. Left out means on; "false" in quotes is off, and anything else is null.
+function switchArg(value) {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string' && /^(?:true|false)$/i.test(value.trim())) return value.trim().toLowerCase() === 'true';
+  return null;
+}
+
+function switchAction(method, field) {
+  return async (bridge, args) => {
+    const on = switchArg(args[field]);
+    if (on === null) return refused(`${method} needs ${field} to be true or false. Nothing was changed.`);
+    return bridge[method]({ trackId: await resolveTrackId(bridge, args), [field]: on });
+  };
+}
+
+// A region's two ends, in bars or in seconds, the second after the first.
+function regionArgs(args) {
+  const inBars = args.startBar !== undefined && args.startBar !== null;
+  const [first, last] = inBars ? ['startBar', 'endBar'] : ['start', 'end'];
+  const from = numberArg(args[first]);
+  const to = numberArg(args[last]);
+  const good = from !== null && to !== null && to > from && (inBars ? from >= 1 : from >= 0);
+  if (!good) return { error: 'createRegion needs a start and a later end, in bars (startBar, endBar) or in seconds (start, end). Nothing was changed.' };
+  return { [first]: from, [last]: to };
 }
 
 // A place in the song: a bar (a whole number from 1) or a position in seconds (0 or more).
@@ -421,10 +447,10 @@ module.exports = function createActionRoutes(bridge) {
         const isRecording = transport.ok && transport.data && transport.data.state === 'recording';
         if (isRecording) {
           if (workflow && blockedWorkflow(workflow, args)) {
-            return res.json({ ok: false, error: `Cannot run "${workflow}" while recording. Stop recording first.` });
+            return res.json({ ok: false, error: `I can't run "${workflowService.workflowLabel(workflow)}" while recording. Stop recording first.` });
           }
           if (actionType && BLOCKED_ACTION_TYPES_WHILE_RECORDING.has(actionType)) {
-            return res.json({ ok: false, error: `Cannot run "${actionType}" while recording. Stop recording first.` });
+            return res.json({ ok: false, error: `I can't ${RECORDING_WORDS[actionType] || workflowService.stepWords(actionType)} while recording. Stop recording first.` });
           }
         }
       } catch (_e) { /* non-fatal: proceed if transport check fails */ }

@@ -29,6 +29,7 @@ async function expandWorkflowActions(bridge, actions) {
   if (list.length === 1 && list[0].type === '__workflow__') {
     const a = list[0];
     const preview = await workflowService.previewWorkflow(bridge, a.workflow, a.args || {});
+    if (preview.badArgs) return { proposedActions: [], context: {}, problem: preview.error };
     if (preview.ok && preview.data && preview.data.refused) {
       return { proposedActions: [], context: {}, problem: preview.data.summary };
     }
@@ -51,6 +52,7 @@ async function expandWorkflowActions(bridge, actions) {
   for (const a of list) {
     if (a.type === '__workflow__') {
       const preview = await workflowService.previewWorkflow(bridge, a.workflow, a.args || {});
+      if (preview.badArgs) return { proposedActions: [], context: {}, problem: preview.error };
       const data = preview.ok && preview.data ? preview.data : null;
       if (data && data.refused) return { proposedActions: [], context: {}, problem: data.summary };
       out.push({
@@ -195,7 +197,7 @@ async function buildPlannerResponse(bridge, plan) {
     const preview = await workflowService.previewWorkflow(bridge, plan.workflow, plan.args || {});
     if (!preview.ok) {
       return createAssistantResponse({
-        message: `I planned that, but the workflow preview failed: ${preview.error || 'unknown error'}`,
+        message: preview.badArgs ? preview.error : `I planned that, but the workflow preview failed: ${preview.error || 'unknown error'}`,
         proposedActions: [],
         requiresConfirmation: false,
         actionType: 'advice',
@@ -322,6 +324,8 @@ function describeAgentFailure(err) {
 }
 
 function describePlannerFailure(err) {
+  // Claude did answer this one; its reply was no use.
+  if (err && err.replyProblem) return `${err.replyProblem}. SessionPilot used its built-in rules.`;
   return `Claude is unavailable: ${claudeFailureCause(err)}. SessionPilot used its built-in rules.`;
 }
 
@@ -504,8 +508,9 @@ module.exports = {
     const llmErr = typeof planner.takeLastLlmError === 'function' ? planner.takeLastLlmError(sessionId) : null;
     if (llmErr && !agentNotice && !agentAttempted) {
       const notice = describePlannerFailure(llmErr);
-      if (agentNoticeShown.get(sessionId) !== notice) {
-        agentNoticeShown.set(sessionId, notice);
+      // A lasting problem is explained once; an unusable reply is about this message.
+      if (llmErr.replyProblem || agentNoticeShown.get(sessionId) !== notice) {
+        if (!llmErr.replyProblem) agentNoticeShown.set(sessionId, notice);
         agentNotice = notice;
       }
     }

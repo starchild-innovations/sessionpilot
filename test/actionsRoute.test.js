@@ -216,7 +216,7 @@ test('a workflow whose steps time out is reported as failed, and the later steps
   b.armTrack = async (args) => { sent.push('armTrack'); return realArm(args); };
   const result = await workflowService.executeWorkflow(b, 'setupLeadVocal', {});
   assert.strictEqual(result.ok, false);
-  assert.match(result.error, /REAPER stopped answering at "createTrack"/);
+  assert.match(result.error, /REAPER stopped answering at "create track" .* the rest of "New Vocal Track" was not run/);
   assert.deepStrictEqual(sent, ['createTrack']);
 });
 
@@ -226,7 +226,7 @@ test('a workflow step REAPER refuses makes the workflow "partly done", not done'
   const result = await workflowService.executeWorkflow(b, 'colorCodeVocals', {});
   assert.strictEqual(result.ok, false);
   assert.match(result.error, /only partly done/);
-  assert.match(result.error, /setTrackColor: Track not found/);
+  assert.match(result.error, /^"Color Vocals" was only partly done: .*set track color: Track not found/);
 });
 
 test('every workflow still completes against the simulated session', async () => {
@@ -840,7 +840,7 @@ test('a punch loop claims a pre-roll only when it was confirmed, and leaves cros
   // REAPER going away is still a failure, also at a step the workflow can do without.
   const gone = await run({ ok: false, errors: ['Command timed out after 5000ms: enablePreRoll'] });
   assert.strictEqual(gone.ok, false);
-  assert.match(gone.error, /REAPER stopped answering at "enablePreRoll"/);
+  assert.match(gone.error, /REAPER stopped answering at "enable pre roll"/);
   const preview = await workflowService.previewWorkflow(freshBridge(), 'quickPunchLoop', { startBar: 8, endBar: 16 });
   assert.doesNotMatch(JSON.stringify(preview.data), /crossfade/i);
 });
@@ -883,4 +883,54 @@ test('a MIDI input counts as an input in the checks', async () => {
   const track = (await b.listTracks()).data.find((t) => t.name === 'Keys');
   const { warnings } = analyzeSession({ tracks: [track], recording: { armedTracks: [track], armedTrackCount: 1 } });
   assert.ok(!warnings.some((w) => w.id === 'no_input_label_armed'));
+});
+
+test('a plugin or a switch that is not clearly named changes nothing', async () => {
+  const lead = await trackNamed('Lead Vocal');
+  const act = (actionType, args) => api('POST', '/api/actions/execute', { actionType, args: { trackId: lead.id, ...args } });
+  const plugins = async () => (await trackNamed('Lead Vocal')).fxNames.join();
+  const before = await plugins();
+  for (const fxIndex of [undefined, null, 'delay', -1, 1.5]) {
+    for (const type of ['removeFx', 'toggleFxBypass', 'setFxPreset']) {
+      const r = await act(type, { fxIndex, presetName: 'x' });
+      assert.strictEqual(r.ok, false, `${type} ${fxIndex}`);
+      assert.match(r.error, /needs fxIndex/);
+    }
+  }
+  assert.strictEqual(await plugins(), before);
+
+  assert.strictEqual((await act('muteTrack', { enabled: 'false' })).ok, true);
+  assert.strictEqual((await trackNamed('Lead Vocal')).isMuted, false, '"false" in quotes is off');
+  assert.match((await act('muteTrack', { enabled: 'maybe' })).error, /true or false/);
+  assert.strictEqual((await trackNamed('Lead Vocal')).isMuted, false);
+});
+
+test('bars that are missing, reversed or not numbers are refused, in a preview and in a run', async () => {
+  const count = async () => { const { data } = await bridge.getMarkersAndRegions(); return data.markers.length + data.regions.length; };
+  const before = await count();
+  for (const [workflow, args] of [
+    ['quickPunchLoop', {}],
+    ['quickPunchLoop', { startBar: 9 }],
+    ['quickPunchLoop', { startBar: 17, endBar: 9 }],
+    ['quickPunchLoop', { startBar: 9, endBar: 9 }],
+    ['quickPunchLoop', { startBar: 'nine', endBar: 17 }],
+    ['preparePunchIn', { startBar: 17, endBar: 9 }],
+    ['markSongStructure', { sections: [{ name: 'Verse' }] }],
+    ['markSongStructure', { sections: [{ startBar: 9 }] }],
+    ['markSongStructure', { sections: [] }]
+  ]) {
+    for (const route of ['preview', 'execute']) {
+      const r = await api('POST', `/api/actions/${route}`, { workflow, args, confirmed: true });
+      assert.strictEqual(r.ok, false, `${route} ${workflow} ${JSON.stringify(args)}`);
+      assert.match(r.error, /^Which .*Nothing was changed\.$/);
+      assert.doesNotMatch(r.error, /undefined|null/);
+    }
+  }
+  const region = (args) => api('POST', '/api/actions/execute', { actionType: 'createRegion', args: { name: 'R', ...args } });
+  for (const args of [{}, { startBar: 9, endBar: 5 }, { start: 4 }, { startBar: 'x', endBar: 9 }]) assert.strictEqual((await region(args)).ok, false);
+  assert.strictEqual(await count(), before);
+
+  // Claude may call the bar "bar"; sections are put in the order of the song.
+  const preview = await api('POST', '/api/actions/preview', { workflow: 'markSongStructure', args: { sections: [{ name: 'Chorus', bar: 25 }, { name: 'Verse', bar: '9' }] } });
+  assert.deepStrictEqual(preview.data.proposedActions.map((a) => a.label), ['Insert marker: "Verse" at bar 9', 'Create region: "Verse" (bars 9-25)', 'Insert marker: "Chorus" at bar 25']);
 });

@@ -549,6 +549,18 @@ window.SessionPilot.VoiceRouter = (() => {
   // "set" and "make" add a marker only with "a"/"new": "make marker 2 red" is an edit.
   const MARKER_MAKE = '(?:(?:add|drop|place|put|insert|create) (?:me )?(?:(?:a|an|another|one more) )?(?:new )?|(?:set|make) (?:me )?(?:(?:a|an|another|one more) (?:new )?|new ))';
   const MARKER_SECTIONS = 'intro|verse|pre[- ]?chorus|chorus|hook|bridge|outro|break|solo|interlude';
+  // "verse two" is "verse 2"; "the verse one more time" is not verse 1. The same rule as
+  // server/services/sectionWords.js.
+  const SECTION_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+  const SECTION_NUMBER = `\\d{1,2}|${Object.keys(SECTION_NUMBERS).join('|')}`;
+  const sectionName = (section, number) => (number ? `${section} ${SECTION_NUMBERS[number] || number}` : section);
+  // "Punch in on the chorus": the server knows where the marked sections are.
+  const NAMES_A_SECTION_RE = new RegExp(`\\b(?:${MARKER_SECTIONS})\\b`);
+  // A place to start from ("play from the chorus", "hit record at bar 9"): the server reads
+  // it and moves the cursor first.
+  const FROM_A_PLACE_RE = new RegExp(`\\b(?:from|at)\\b|\\bbars?\\b|\\bplay(?:back| back)? (?:on )?(?:the )?(?:${MARKER_SECTIONS})\\b`);
+  // "Mute the bass for the chorus": one part of the song. The server says that can't be done.
+  const ONE_PART_RE = new RegExp(`\\b(?:for|in|on|during|through|throughout|over|until|till) (?:(?:the|this|that) )?(?:\\w+ )?(?:${MARKER_SECTIONS.replace('|solo', '')})\\b|\\b(?:for|in|during|from|at|until|till) bars? ?\\d+`);
   // "add a marker track" is about a track, not a marker.
   const MARKER_INSERT_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:${MARKER_MAKE}(?:marker|bookmark)\\b(?! tracks?\\b)|marker (?:here )?(?:called|named) )`);
   // A change to a marker that exists ("delete marker 3", "move marker 2 to bar 40", "clear all
@@ -564,7 +576,7 @@ window.SessionPilot.VoiceRouter = (() => {
   const MARKER_ADD_ANYWHERE_RE = /\b(?:add|drop|place|put|insert|create|want|need|new)\b(?: [\w'-]+){0,2}? (?:marker|bookmark)\b(?! tracks?\b)|^(?:a )?(?:new )?marker(?: here)?$|\bmarker (?:here|(?:at|on) bar ?\d+)\b/;
   const MARKER_BOOKMARK_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}bookmark\\b`);
   const MARKER_GOTO_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?marker \\S`);
-  const MARKER_SECTION_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?(?:the )?(?:${MARKER_SECTIONS})(?: \\d+)?$`);
+  const MARKER_SECTION_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:go|jump) ?to ?(?:the )?(?:${MARKER_SECTIONS})(?: (?:${SECTION_NUMBER}))?$`);
   // "mark this as …", "add a note …": a session note, which the server writes.
   const MARKER_NOTE_LEAD_RE = new RegExp(`${MARKER_LEAD_IN}(?:mark (?:this|that|it|here)\\b|add (?:a |another )?note\\b)`);
   // "add a region called …", "rename marker 2 to …": nothing this page can do, and not a track command.
@@ -595,15 +607,16 @@ window.SessionPilot.VoiceRouter = (() => {
   }
 
   function extractTrackNameForCreate(text) {
-    const quoted = text.match(/(?:create|add|new)(?: a)? track(?: called| named)?\s+["'](.+?)["']/i);
+    const quoted = text.match(/\btrack(?: called| named)?\s+["'](.+?)["']/i);
     if (quoted) return quoted[1];
 
-    const called = text.match(/(?:create|add|new)(?: a)? track (?:called|named)\s+(.+)$/i);
+    // "a new audio track called Harmony", "another track called Shaker"
+    const called = text.match(/\btrack (?:called|named)\s+(.+?)[\s.!?]*$/i);
     if (called) return called[1].trim();
 
     // "create track Harmony". "create a track for the bass" describes the track; it
     // doesn't name it (the same rule as typed chat).
-    const raw = text.match(/(?:create|add|new)(?: a)?(?: new)? track\s+(?!(?:for|to|with|and|here|please|now|under|below|above|before|after|in|on|at|from|then|that|so)\b)(.+?)[\s.!?]*$/i);
+    const raw = text.match(/(?:create|add|new)(?: an?| another| one more)?(?: (?:new|empty|blank|audio|mono|stereo))* track\s+(?!(?:for|to|with|and|here|please|now|under|below|above|before|after|in|on|at|from|then|that|so)\b)(.+?)[\s.!?]*$/i);
     if (raw) return raw[1].replace(/\s+(?:please|now|for me)$/i, '').trim() || 'New Track';
 
     return 'New Track';
@@ -777,8 +790,8 @@ window.SessionPilot.VoiceRouter = (() => {
       };
     }
     if (lead === 'section') {
-      const section = text.match(new RegExp(`(?:go|jump) ?to ?(?:the )?(${MARKER_SECTIONS})(?: (\\d+))?$`));
-      const name = section[2] ? `${section[1]} ${section[2]}` : section[1];
+      const section = text.match(new RegExp(`(?:go|jump) ?to ?(?:the )?(${MARKER_SECTIONS})(?: (${SECTION_NUMBER}))?$`));
+      const name = sectionName(section[1], section[2]);
       return {
         kind: 'execute',
         pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`)
@@ -816,6 +829,8 @@ window.SessionPilot.VoiceRouter = (() => {
     const found = SWITCHES.find(([, pattern]) => pattern.test(text));
     if (found) {
       const [kind, , type, labels, done] = found;
+      if (kind === 'solo' && /^(?:please )?play\b/.test(text)) return { kind: 'fallback' }; // "play the bass solo"
+      if ((kind === 'mute' || kind === 'solo') && ONE_PART_RE.test(text)) return { kind: 'fallback' };
       // "mute the delay on the vocal": the plugin, not the whole track; the server explains.
       const fx = (text.match(/\b(?:reverb|verb|delay|echo|eq|equali[sz]er|compressor|compression|limiter|de-?esser|plug-?in|fx|effects?)\b/) || [])[0];
       if (fx && !getTracks().some((tr) => new RegExp(`\\b${fx}\\b`).test(normalizeText(tr.name)))) return { kind: 'fallback' };
@@ -852,17 +867,15 @@ window.SessionPilot.VoiceRouter = (() => {
       if (/\d/.test(text)) {
         return { kind: 'fallback' };
       }
-      let volume;
-      if (/\b(up|louder)\b/.test(text)) {
-        const sel = namedTrackOrSelected(text);
-        volume = Math.min(2.0, ((sel && sel.volume) || 1.0) + 0.1);
-      } else if (/\b(down|quieter|softer)\b/.test(text)) {
-        const sel = namedTrackOrSelected(text);
-        volume = Math.max(0, ((sel && sel.volume) || 1.0) - 0.1);
-      }
-      if (volume !== undefined) {
+      const up = /\b(up|louder)\b/.test(text);
+      if (up || /\b(down|quieter|softer)\b/.test(text)) {
         const sel = namedTrackOrSelected(text);
         if (!sel) return { kind: 'handled', reply: noTrackReply(text) };
+        // A fader at 0 is 0, not "no value".
+        const current = Number.isFinite(sel.volume) ? sel.volume : 1.0;
+        // Up from 200% or more, or a big jump: the server explains, or asks first.
+        const volume = up ? Math.min(2.0, current + 0.1) : Math.max(0, current - 0.1);
+        if (up && (current >= 2.0 || volume > current * 1.41)) return { kind: 'fallback' };
         const pct = Math.round(volume * 100);
         return {
           kind: 'execute',
@@ -876,7 +889,7 @@ window.SessionPilot.VoiceRouter = (() => {
       let pan;
       // "pan track 2 left": the 2 is the track, not the amount
       const panText = spokenTrackNumbers(text).replace(/\btracks? \d+\b/g, 'track');
-      const after = panText.match(/\b(left|right)\s*(\d+)\s*(?:%|percent)/); // "left 30 percent"
+      const after = panText.match(/\b(left|right)\s*(?:by |to )?(\d+)\s*(?:%|percent\b|$)/); // "left 30 percent", "left 30"
       const pctPanMatch = panText.match(/(\d+)\s*%?\s*(?:percent\s+)?(left|right)/) || (after && [after[0], after[2], after[1]]);
       if (pctPanMatch) {
         const val = Math.min(1, parseInt(pctPanMatch[1], 10) / 100);
@@ -942,6 +955,11 @@ window.SessionPilot.VoiceRouter = (() => {
     }
 
     // --- Transport voice commands ---
+    if (/\b(?:play|playback|playing|record|recording)\b/.test(text) && !/\bstop\b/.test(text) && FROM_A_PLACE_RE.test(text)
+      && !/\bpunch|\bloop/.test(text)) {
+      return { kind: 'fallback' };
+    }
+
     if (/\b(hit play|play it|play back|playback|start play|press play)\b/.test(text)) {
       return {
         kind: 'execute',
@@ -994,9 +1012,9 @@ window.SessionPilot.VoiceRouter = (() => {
 
     // --- Marker navigation ---
     if (/\b(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre[- ]?chorus|chorus|hook|bridge|outro|break|solo|interlude)/.test(text)) {
-      const sectionMatch = text.match(/(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre[- ]?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?:\s*(\d+))?/);
+      const sectionMatch = text.match(new RegExp(`(?:go|jump)\\s*to\\s*(?:the\\s*)?(${MARKER_SECTIONS})(?:\\s*(${SECTION_NUMBER})\\b(?! (?:more|times?|of|bars?|beats?)\\b))?`));
       if (sectionMatch) {
-        const name = sectionMatch[2] ? `${sectionMatch[1]} ${sectionMatch[2]}` : sectionMatch[1];
+        const name = sectionName(sectionMatch[1], sectionMatch[2]);
         return {
           kind: 'execute',
           pending: makePendingAction('goToMarker', { name }, `Go to "${name}"`)
@@ -1085,6 +1103,7 @@ window.SessionPilot.VoiceRouter = (() => {
 
     if (/\b(punch loop|loop punch|loop record)\b/.test(text)) {
       const range = extractBarRange(text);
+      if (!range && NAMES_A_SECTION_RE.test(text)) return { kind: 'fallback' };
       if (!range) {
         return {
           kind: 'handled',
@@ -1096,6 +1115,7 @@ window.SessionPilot.VoiceRouter = (() => {
 
     if (/\bpunch in\b|\bdrop in\b/.test(text)) {
       const range = extractBarRange(text);
+      if (!range && NAMES_A_SECTION_RE.test(text)) return { kind: 'fallback' };
       if (!range) {
         return {
           kind: 'handled',

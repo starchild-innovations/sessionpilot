@@ -3,6 +3,7 @@ const { CLAUDE_MODEL, CLAUDE_CLIENT_OPTIONS } = require('./claudeModel');
 // Last Claude error per chat session, so one session's error is not shown in another.
 const lastLlmErrors = new Map();
 const userProfileService = require('./userProfile');
+const { SECTION, NUMBER, ORDINAL, AFTER_NAME, readNumber } = require('./sectionWords');
 
 // LLM integration (optional — requires ANTHROPIC_API_KEY env var and @anthropic-ai/sdk)
 let Anthropic = null;
@@ -12,27 +13,6 @@ try {
   // SDK not installed — LLM features unavailable, heuristic-only mode
 }
 
-const ORDINAL_WORDS = {
-  first: 1,
-  one: 1,
-  '1st': 1,
-  second: 2,
-  two: 2,
-  '2nd': 2,
-  third: 3,
-  three: 3,
-  '3rd': 3,
-  fourth: 4,
-  four: 4,
-  '4th': 4
-};
-
-const SECTION_ALIASES = {
-  hook: 'chorus',
-  prechorus: 'pre chorus',
-  'pre-chorus': 'pre chorus'
-};
-
 function normalizeText(value) {
   return String(value || '')
     .toLowerCase()
@@ -41,89 +21,54 @@ function normalizeText(value) {
     .trim();
 }
 
-function canonicalSectionLabel(value) {
-  const normalized = normalizeText(value).replace(/\b(pre)\s+(chorus)\b/g, 'pre chorus');
-  return SECTION_ALIASES[normalized] || normalized;
+// The words of a section's name: "Pre-Chorus", "prechorus" and "pre chorus" are the same.
+function sectionWords(value) {
+  return normalizeText(value).replace(/-/g, ' ').replace(/\bpre ?chorus/g, 'pre chorus').replace(/\s+/g, ' ').trim();
 }
 
-function parseOrdinal(token) {
-  if (!token) return null;
-  const normalized = normalizeText(token);
-  return ORDINAL_WORDS[normalized] || (/^\d+$/.test(normalized) ? parseInt(normalized, 10) : null);
-}
+const SECTION_IN_TEXT = new RegExp(`\\b(?:(${ORDINAL}|last|final)\\s+)?(${SECTION})${AFTER_NAME}(?![a-z])`);
 
-function extractSectionReference(message) {
-  const normalized = normalizeText(message);
-  const labels = ['intro', 'verse', 'pre chorus', 'chorus', 'hook', 'bridge', 'outro', 'break', 'solo', 'interlude'];
-  const sectionLabelPattern = labels.join('|').replace(/ /g, '\\s+');
-  const leadingPattern = new RegExp(`\\b(first|second|third|fourth|one|two|three|four|1st|2nd|3rd|4th)?\\s*(${sectionLabelPattern})\\b`);
-  const trailingPattern = new RegExp(`\\b(${sectionLabelPattern})\\s*(1|2|3|4|one|two|three|four|first|second|third|fourth)?\\b`);
-
-  let match = normalized.match(leadingPattern);
-  if (match && match[2]) {
-    return {
-      label: canonicalSectionLabel(match[2]),
-      ordinal: parseOrdinal(match[1]),
-      display: `${match[1] ? `${match[1]} ` : ''}${match[2]}`.trim()
-    };
-  }
-
-  match = normalized.match(trailingPattern);
-  if (match && match[1]) {
-    return {
-      label: canonicalSectionLabel(match[1]),
-      ordinal: parseOrdinal(match[2]),
-      display: `${match[1]}${match[2] ? ` ${match[2]}` : ''}`.trim()
-    };
-  }
-
-  return null;
-}
-
-function parseSectionName(name) {
-  const normalized = canonicalSectionLabel(name);
-  const labels = ['intro', 'verse', 'pre chorus', 'chorus', 'bridge', 'outro', 'break', 'solo', 'interlude'];
-
-  let label = labels.find((candidate) => normalized.includes(candidate));
-  if (!label && normalized.includes('hook')) {
-    label = 'chorus';
-  }
-
-  const ordinalMatch = normalized.match(/\b(1|2|3|4|one|two|three|four|first|second|third|fourth)\b/);
+/**
+ * The section a message or a marker's name means: { label, number, last, display }.
+ * "Verse 2", "verse two" and "the second verse" all read as verse, 2.
+ */
+function readSection(value) {
+  const match = sectionWords(value).match(SECTION_IN_TEXT);
+  if (!match) return null;
+  const last = /^(?:last|final)$/.test(match[1] || '');
   return {
-    label: label || normalized,
-    ordinal: parseOrdinal(ordinalMatch && ordinalMatch[1]),
-    normalized
+    label: match[2],
+    number: readNumber(match[3]) || (last ? null : readNumber(match[1])),
+    last,
+    display: match[0].trim()
   };
 }
 
 function findSectionMatch(context, reference) {
-  const sections = Array.isArray(context.sections) ? context.sections : [];
-  const candidates = sections
-    .map((section) => {
-      const parsed = parseSectionName(section.name);
-      return {
-        ...section,
-        parsedLabel: parsed.label,
-        parsedOrdinal: parsed.ordinal
-      };
-    })
-    .filter((section) => section.parsedLabel === reference.label);
+  const same = (a, b) => a === b || (a === 'hook' && b === 'chorus') || (a === 'chorus' && b === 'hook');
+  const seen = new Set();
+  const named = (Array.isArray(context.sections) ? context.sections : [])
+    .map((section) => ({ ...section, read: readSection(section.name) }))
+    .filter((section) => section.read && same(section.read.label, reference.label))
+    // A region and the marker it starts at are one place in the song.
+    .filter((section) => {
+      const place = `${section.read.label}|${section.read.number}|${section.startBar}`;
+      return seen.has(place) ? false : seen.add(place);
+    });
+  // "The hook" is a section called Hook when there is one; otherwise it is the chorus.
+  const literal = named.filter((section) => section.read.label === reference.label);
+  const candidates = literal.length ? literal : named;
+  if (candidates.length === 0) return null;
+  if (reference.last) return candidates[candidates.length - 1];
+  if (!reference.number) return candidates[0];
 
-  if (candidates.length === 0) {
-    return null;
-  }
-
-  if (reference.ordinal) {
-    const exact = candidates.find((candidate) => candidate.parsedOrdinal === reference.ordinal);
-    if (exact) return exact;
-
-    if (reference.ordinal <= candidates.length) {
-      return candidates[reference.ordinal - 1];
-    }
-  }
-
-  return candidates[0];
+  const exact = candidates.find((section) => section.read.number === reference.number);
+  if (exact) return exact;
+  // Sections that carry no numbers are counted. Next to numbered ones, a plain "Chorus" is
+  // the first. Anything else is not in this song: never answer with another section.
+  const plain = candidates.filter((section) => !section.read.number);
+  if (plain.length === candidates.length) return plain[reference.number - 1] || null;
+  return reference.number === 1 && plain.length ? plain[0] : null;
 }
 
 function parsePreRollBeats(message) {
@@ -206,7 +151,7 @@ function planRepeatRequest(message, memory) {
 function planSectionPunchRequest(message, context) {
   const normalized = normalizeText(message);
   const mentionsPunch = /\b(punch|drop in|drop-in|redo|re record|re-record|loop)\b/.test(normalized);
-  const sectionReference = extractSectionReference(message);
+  const sectionReference = readSection(message);
 
   if (!mentionsPunch || !sectionReference) {
     return null;
@@ -224,7 +169,7 @@ function planSectionPunchRequest(message, context) {
     });
   }
 
-  if (!Number.isFinite(section.startBar) || !Number.isFinite(section.endBar)) {
+  if (!Number.isFinite(section.startBar) || !Number.isFinite(section.endBar) || section.endBar <= section.startBar) {
     return finalizePlan({
       kind: PLAN_KINDS.CLARIFICATION,
       message: `I found "${section.name}", but I still need a clear bar range. Tell me something like "bars 17 to 25".`,
@@ -282,7 +227,7 @@ WORKFLOWS (return kind: "workflow"):
 - setupHeadphoneMix: Set up headphone/cue mix with reverb
 - compTakes: List the takes on a track (does not choose or split them)
 - roughMix: Create a rough mix with panning and levels
-- markSongStructure: Mark song sections with markers (args: sections array)
+- markSongStructure: Mark song sections with markers (args: sections, a list like [{"name":"Verse 1","startBar":9}])
 - sessionNotes: Add session notes or bookmarks (args: note text)
 - preflightCheck: Pre-session readiness check
 
@@ -329,9 +274,12 @@ async function planWithLLM(message, context, sessionId = 'default') {
     logUnusualStop(response);
     const text = responseText(response);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
+    if (!jsonMatch) {
+      lastLlmErrors.set(sessionId, unusableReply(response));
+      return null;
+    }
 
-    const parsed = JSON.parse(jsonMatch[0]);
+    const parsed = readJson(jsonMatch[0], response);
     return finalizePlan(parsed);
   } catch (err) {
     console.error('LLM planner error:', err.message);
@@ -345,6 +293,27 @@ function logUnusualStop(response) {
   const stop = response && response.stop_reason;
   if (stop === 'max_tokens' || stop === 'refusal') {
     console.warn(`[llm] Claude stopped with ${stop}; using built-in rules for this message`);
+  }
+}
+
+// Claude answered, but not with something that can be used. `replyProblem` is the reason in
+// words for the chat.
+function unusableReply(response) {
+  const stop = response && response.stop_reason;
+  const err = new Error('Claude sent no usable plan');
+  err.replyProblem = stop === 'max_tokens'
+    ? 'Claude\'s reply was cut off'
+    : stop === 'refusal'
+      ? 'Claude declined to answer this one'
+      : 'Claude\'s reply could not be read';
+  return err;
+}
+
+function readJson(text, response) {
+  try {
+    return JSON.parse(text);
+  } catch (_e) {
+    throw unusableReply(response);
   }
 }
 
@@ -441,9 +410,12 @@ async function planAdvisor({ message, context, sessionId = 'default' }) {
     logUnusualStop(response);
     const text = responseText(response);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
+    if (!jsonMatch) {
+      lastLlmErrors.set(sessionId, unusableReply(response));
+      return null;
+    }
 
-    const parsed = JSON.parse(jsonMatch[0]);
+    const parsed = readJson(jsonMatch[0], response);
     return finalizePlan({ ...parsed, kind: 'advice' });
   } catch (err) {
     console.error('LLM advisor error:', err.message);
@@ -463,6 +435,8 @@ module.exports = {
   describeSections,
   plan,
   planAdvisor,
+  readSection,
+  findSectionMatch,
   responseText,
   takeLastLlmError
 };

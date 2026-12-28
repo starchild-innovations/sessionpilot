@@ -13,9 +13,6 @@ window.SessionPilot.VoiceControl = (() => {
   let lastSpokenMessageKey = null;
   let restartTimer = null;
   let voiceQueue = Promise.resolve();
-  // Play, stop and moving the cursor say nothing about a proposal on screen, so they
-  // leave it there, as they do when typed.
-  const TRANSPORT_ACTIONS = new Set(['play', 'stop', 'pause', 'record', 'goToStart', 'goToEnd', 'goToPosition', 'goToMarker']);
 
   function getVoiceState() {
     return State().get('voice') || {};
@@ -317,7 +314,9 @@ window.SessionPilot.VoiceControl = (() => {
           const result = await PendingActions().execute(routed.pending, {
             label: (routed.pending.context && (routed.pending.context.workflow || routed.pending.context.actionType)) || 'Voice command',
             successMessage: routed.successMessage,
-            keepWaiting: TRANSPORT_ACTIONS.has(routed.pending.context && routed.pending.context.actionType)
+            // One command ("mute the bass") says nothing about a proposal on screen, so it
+            // stays there, as it does when typed. A whole workflow takes its place.
+            keepWaiting: !(routed.pending.context && routed.pending.context.workflow)
           });
           const ran = Boolean(result && result.ok !== false);
           if (ran) chain.push(...Chat().planSteps(routed.pending));

@@ -82,7 +82,7 @@ module.exports = {
         args: { name: section.name, bar: section.startBar }
       });
 
-      if (nextSection) {
+      if (nextSection && nextSection.startBar > section.startBar) {
         proposedActions.push({
           id: uuidv4(),
           type: 'createRegion',
@@ -136,7 +136,7 @@ module.exports = {
       }
 
       // Create region spanning to next section
-      if (nextSection) {
+      if (nextSection && nextSection.startBar > section.startBar) {
         const endTime = barToTime(nextSection.startBar, bpm);
         try {
           const note = refused(await bridge.createRegion({ name: section.name, start: startTime, end: endTime, color }));

@@ -115,6 +115,7 @@ window.SessionPilot.ActionQueue = (() => {
           : { actionType, args, confirmed: true };
         const result = await API().executeAction(payload);
         results.push(result);
+        if (window.SessionPilot.PendingActions) window.SessionPilot.PendingActions.noteResult(payload, result);
 
         State().addActionLogEntry({
           label: stepLabel,

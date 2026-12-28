@@ -386,6 +386,29 @@ const WORKFLOW_SCHEMAS = {
       endBar: { type: 'number', description: 'Bar to end the punch-in range' }
     }
   },
+  markSongStructure: {
+    properties: {
+      sections: {
+        type: 'array',
+        description: 'The sections and the bar each one starts at. Leave out only when the user gave none.',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'For example "Verse 1"' },
+            startBar: { type: 'number', description: 'Bar the section starts at (1 is the first)' }
+          },
+          required: ['name', 'startBar']
+        }
+      }
+    }
+  },
+  sessionNotes: {
+    properties: {
+      note: { type: 'string', description: 'The text of the note' },
+      position: { type: 'number', description: 'Where, in seconds. Leave out for the cursor.' },
+      trackId: { type: 'string', description: 'Track the note is about, if any' }
+    }
+  },
   manageFxChain: {
     properties: {
       trackId: { type: 'string', description: 'Track id. Always give it when removing, bypassing or loading.' },
@@ -399,7 +422,8 @@ const WORKFLOW_SCHEMAS = {
       startBar: { type: 'number', description: 'Bar to start the loop/problem section' },
       endBar: { type: 'number', description: 'Bar to end the loop/problem section' },
       preRollBeats: { type: 'number', description: 'Beats of pre-roll before the punch-in' }
-    }
+    },
+    required: ['startBar', 'endBar']
   }
 };
 
@@ -412,7 +436,7 @@ function workflowTools() {
         def: {
           name: 'workflow_' + w.name,
           description: `Workflow: ${w.description}`,
-          input_schema: { type: 'object', properties: custom.properties }
+          input_schema: { type: 'object', properties: custom.properties, ...(custom.required ? { required: custom.required } : {}) }
         },
         entry: {
           kind: 'write',

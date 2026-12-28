@@ -3,6 +3,7 @@
 
 const workflowService = require('./workflowService');
 const { switchWanted, withoutSwitchWords } = require('./switchWords');
+const { SECTION, NUMBER, ORDINAL, AFTER_NAME, sectionName } = require('./sectionWords');
 
 const DEFAULT_FALLBACK_MESSAGE =
   "I'm your recording engineer assistant. I can help set up vocal tracks, prepare punch-ins, diagnose monitoring issues, and organize your session. What do you need?";
@@ -187,7 +188,8 @@ const INTENT_PATTERNS = [
     intent: 'transport_pause', actionType: 'safe_action'
   },
   {
-    patterns: [/\bstart\s*record/i, /\bhit\s*record\b/i, /\bpress\s*record\b/i, /\broll\s*tape\b/i, /\brecord\s*now\b/i, /\blet'?s?\s*record\b/i, /^\s*record[\s.!]*$/i],
+    patterns: [/\bstart\s*record/i, /\bhit\s*record\b/i, /\bpress\s*record\b/i, /\broll\s*tape\b/i, /\brecord\s*now\b/i, /\blet'?s?\s*record\b/i, /^\s*record[\s.!]*$/i,
+      new RegExp(`^\\s*(?:please\\s+)?record\\s+(?:from|at)\\s+(?:the\\s+)?(?:bar|marker|top|start|beginning|(?:(?:${ORDINAL})\\s+)?(?:${SECTION}))\\b`, 'i')],
     intent: 'transport_record', actionType: 'safe_action'
   },
   {
@@ -278,7 +280,7 @@ const INTENT_PATTERNS = [
   { patterns: [/\bmute\b/i, /\bunmute\b/i, /\bun-?mute\b/i, /\bstop\s+muting\b/i], intent: 'mute_track', actionType: 'safe_action' },
   { patterns: [/\bsolo\b/i, /\bunsolo\b/i, /\bun-?solo\b/i, /\bstop\s+soloing\b/i], intent: 'solo_track', actionType: 'safe_action' },
   { patterns: [/rename.*track/i, /^\s*(?:please\s+)?rename\s+\S/i, /\bcall\s+(it|this|that|the)\s+(track\b|\w+\s+track\b)/i], intent: 'rename_track', actionType: 'safe_action' },
-  { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i], intent: 'create_track', actionType: 'safe_action' },
+  { patterns: [/create\s*(a\s*)?track/i, /new\s*track/i, /add\s*(a\s*)?track/i, /\b(?:create|add|new)\s+(?:(?:an?|another|one\s+more)\s+)?(?:(?:new|empty|blank|audio|mono|stereo)\s+)*track\b/i], intent: 'create_track', actionType: 'safe_action' },
   { patterns: [/duplicate/i, /\bcopy\s+(this|that|the)?\s*track/i], intent: 'duplicate_track', actionType: 'safe_action' },
   // Any other sentence asks for a new marker only with an adding word near "marker":
   // "let's drop a marker here", "I want a marker here", "new marker", "marker here".
@@ -862,6 +864,80 @@ function paramNameMatches(paramName, wanted) {
   return name.includes(word) || name.includes(PARAM_WORD_STEMS[word] || word);
 }
 
+// "verse 1 at bar 9, chorus at 25, the second verse at bar 41": each section and its bar. A
+// section's own number is part of its name, never the bar.
+const SECTION_AT_BAR = new RegExp(
+  `(?:\\b(${ORDINAL})\\s+)?\\b(${SECTION})(?:\\s*(${NUMBER})\\b)?`
+  + '\\s*[:=,-]?\\s*(?:(?:is|starts?|begins?)\\s+)?(?:(?:at|on|from)\\s+(?:bar\\s*)?|bar\\s*)(\\d+)\\b', 'gi');
+const SECTION_THEN_BAR = new RegExp(`\\b(${SECTION})\\s*(\\d+)\\b`, 'gi');
+function readSectionBars(message) {
+  const said = [...String(message).matchAll(SECTION_AT_BAR)]
+    .map(([, ordinal, section, number, bar]) => ({ name: sectionName(section, number || ordinal), startBar: Math.max(1, parseInt(bar, 10)) }));
+  if (said.length || /\b(?:at|bars?)\b/i.test(message)) return said;
+  // "verse 9, chorus 25, bridge 33": a plain list of bars goes up and past the numbers a
+  // section has. "Verse 1, chorus 1, verse 2" gives no bars at all.
+  const list = [...String(message).matchAll(SECTION_THEN_BAR)].map(([, name, bar]) => ({ name, startBar: parseInt(bar, 10) }));
+  const rising = list.every((section, i) => section.startBar >= 1 && (i === 0 || section.startBar > list[i - 1].startBar));
+  return list.length && rising && list[list.length - 1].startBar > 4 ? list : [];
+}
+
+// Where "play from the chorus" or "start recording at bar 9" should start: { bar }, { name }
+// or { start: true }; { unread: true } when a place was named but not understood; null when
+// none was named.
+const PLACE_BAR = /\b(?:from|at|on|starting|play(?:\s*back)?)\s+(?:the\s+)?bars?\s*(\d+)(?:\s*(?:to|-|–|through|until)\s*(?:bar\s*)?(\d+))?/i;
+const PLACE_SECTION = new RegExp(`\\b(?:from|at|on|play(?:\\s*back)?)\\s+(?:me\\s+)?(?:the\\s+)?(?:(${ORDINAL})\\s+)?(${SECTION})${AFTER_NAME}(?![a-z])`, 'i');
+function transportPlace(message) {
+  const said = String(message || '').replace(/[\s.!?]+$/, '').replace(/\s+(?:please|now|for me)$/i, '');
+  if (/\b(?:from|at)\s+(?:the\s+)?(?:very\s+)?(?:top|start|beginning)\b/i.test(said)) return { start: true };
+  const bars = said.match(PLACE_BAR);
+  if (bars && parseInt(bars[1], 10) >= 1) return { bar: parseInt(bars[1], 10), endBar: bars[2] ? parseInt(bars[2], 10) : null };
+  const marker = said.match(/\b(?:from|at)\s+(?:the\s+)?marker\s+["']?(.+?)["']?$/i);
+  if (marker) return { name: marker[1] };
+  const section = said.match(PLACE_SECTION);
+  if (section) return { name: sectionName(section[2], section[3] || section[1]) };
+  const elsewhere = /\b(?:from|at)\s+(?!(?:here|there|this|where\s+(?:i|we|it)|(?:the\s+)?(?:current|cursor|edit|play))\b)/i;
+  return elsewhere.test(said) || new RegExp(`\\b(?:last|final|next|previous)\\s+(?:${SECTION})\\b`, 'i').test(said) ? { unread: true } : null;
+}
+
+// Play or record from a place: the cursor goes there first, and the reply says so.
+function startAt(place, type, baseContext) {
+  const doing = type === 'play' ? 'playback' : 'recording';
+  if (place.unread) {
+    return buildResponse(`I didn't catch where to start, so nothing was started. Say a bar or a section you have marked, like "${type} from bar 17" or "${type} from the chorus".`, [], 'advice', baseContext);
+  }
+  const go = place.start
+    ? { type: 'goToStart', args: {}, label: 'Go to project start' }
+    : place.bar
+      ? { type: 'goToPosition', args: { bar: place.bar }, label: `Go to bar ${place.bar}` }
+      : { type: 'goToMarker', args: { name: place.name }, label: `Go to "${place.name}"` };
+  const where = place.start ? 'the top' : place.bar ? `bar ${place.bar}` : `"${place.name}"`;
+  const started = `${type === 'play' ? 'Playback' : 'Recording'} started${place.name ? ' there' : ` from ${where}`}.`;
+  const noEnd = place.endBar ? ` It does not stop at bar ${place.endBar} by itself.` : '';
+  return buildResponse(
+    `I'll go to ${where} and start ${doing}.${noEnd}${type === 'record' ? ' Make sure your tracks are armed!' : ''}`,
+    [
+      { ...go, riskLevel: 'low', requiresConfirmation: false },
+      { type, args: {}, label: `Start ${doing}`, riskLevel: 'low', requiresConfirmation: false }
+    ],
+    'safe_action',
+    { ...baseContext, doneMessage: started }
+  );
+}
+
+// "Mute the bass for the chorus": mute and solo hold for the whole song, so that is not
+// something to do at once. (A track that is called after a section is a track.)
+const ONE_PART = new RegExp(`\\b(?:for|in|on|during|through|throughout|over|until|till)\\s+(?:the\\s+|this\\s+|that\\s+)?(?:(?:${ORDINAL}|last|next|whole)\\s+)?(${SECTION.replace('|solo', '')})\\b|\\b(?:for|in|during|from|at|until|till)\\s+bars?\\s*\\d+`, 'i');
+async function onlyOnePart(bridge, message, word, baseContext) {
+  const part = String(message || '').match(ONE_PART);
+  if (!part) return null;
+  if (part[1]) {
+    const list = await bridge.listTracks();
+    const named = new RegExp(`\\b${part[1]}`, 'i');
+    if (list && Array.isArray(list.data) && list.data.some((track) => named.test(String(track.name || '')))) return null;
+  }
+  return buildResponse(`I can only ${word} a track for the whole song, not for one part of it, so nothing was changed. For one part, draw a mute envelope in REAPER. To ${word} it everywhere, leave the part out.`, [], 'advice', baseContext);
+}
+
 /**
  * Extract relevant arguments from the message text based on intent.
  */
@@ -892,13 +968,13 @@ function extractArgs(message, intent) {
 
     case 'create_track': {
       // Extract track name from patterns like 'create a track called X' or 'new track "X"'
-      const calledMatch = message.match(/(?:create|new|add)\s*(?:a\s*)?track\s*(?:called|named)\s*["']?(.+?)["']?\s*$/i);
+      const calledMatch = message.match(/\btrack\s*(?:called|named)\s*["']?(.+?)["']?\s*$/i);
       if (calledMatch) return { name: calledMatch[1].trim() };
       const quotedMatch = message.match(/(?:create|new|add)\s*(?:a\s*)?track\s*["'](.+?)["']/i);
       if (quotedMatch) return { name: quotedMatch[1] };
       // "create track Harmony", as the Help window shows it. "create a track for the
       // bass" or "add a track here" describes the track; it doesn't name it.
-      const plainMatch = message.match(/^\s*(?:please\s+)?(?:create|add|new)\s+(?:a\s+)?(?:new\s+)?track\s+(?!(?:for|to|with|and|here|please|now|under|below|above|before|after|in|on|at|from|then|that|so)\b)(.+?)[\s.!?]*$/i);
+      const plainMatch = message.match(/^\s*(?:please\s+)?(?:create|add|new)\s+(?:(?:an?|another|one\s+more)\s+)?(?:(?:new|empty|blank|audio|mono|stereo)\s+)*track\s+(?!(?:for|to|with|and|here|please|now|under|below|above|before|after|in|on|at|from|then|that|so)\b)(.+?)[\s.!?]*$/i);
       if (plainMatch) {
         const name = plainMatch[1].replace(/\s+(?:please|now|for me)$/i, '').trim();
         if (name) return { name };
@@ -921,15 +997,8 @@ function extractArgs(message, intent) {
     }
 
     case 'mark_song_structure': {
-      // Parse section names and bar numbers, e.g. "verse at bar 9, chorus at 25, bridge at 33"
-      const sections = [];
-      const sectionPattern = /(intro|verse|pre[-\s]?chorus|chorus|hook|bridge|outro|break|solo|interlude)\s*(?:at\s*)?(?:bar\s*)?(\d+)/gi;
-      let match;
-      while ((match = sectionPattern.exec(message)) !== null) {
-        sections.push({ name: match[1], startBar: Math.max(1, parseInt(match[2], 10)) });
-      }
-      if (sections.length > 0) return { sections };
-      return {};
+      const sections = readSectionBars(message);
+      return sections.length > 0 ? { sections } : {};
     }
 
     case 'session_notes': {
@@ -1014,7 +1083,7 @@ function extractArgs(message, intent) {
     case 'set_pan': {
       message = spokenTrackNumbers(message).replace(/\btracks?\s+\d+\b/gi, 'track'); // "track 2" is a name, not an amount
       // Parse pan like "pan left", "pan right", "pan center", "pan -0.5", "pan 50% left"
-      const after = message.match(/\b(left|right)\s*(\d+)\s*(?:%|percent)/i); // "left 30%"
+      const after = message.match(/\b(left|right)\s*(?:by\s+|to\s+)?(\d+)\s*(?:%|percent\b|[\s.!]*$)/i); // "left 30%", "left 30"
       // "30% left", "30 percent right", "30 left"
       const pctPanMatch = message.match(/(\d+)\s*(?:%|percent\b)?\s*(?:to\s+the\s+)?(left|right)/i) || (after && [after[0], after[2], after[1]]);
       if (pctPanMatch) {
@@ -1257,11 +1326,8 @@ function extractArgs(message, intent) {
 
     case 'goto_marker': {
       // Extract marker/section name like "go to chorus", "go to verse 2", "go to marker Bridge"
-      const sectionMatch = message.match(/(?:go|jump)\s*to\s*(?:the\s*)?(intro|verse|pre[-\s]?chorus|chorus|hook|bridge|outro|break|solo|interlude)(?:\s*(\d+))?/i);
-      if (sectionMatch) {
-        const name = sectionMatch[2] ? `${sectionMatch[1]} ${sectionMatch[2]}` : sectionMatch[1];
-        return { name };
-      }
+      const sectionMatch = message.match(new RegExp(`(?:go|jump)\\s*to\\s*(?:the\\s*)?(${SECTION})${AFTER_NAME}`, 'i'));
+      if (sectionMatch) return { name: sectionName(sectionMatch[1], sectionMatch[2]) };
       const markerMatch = message.match(/(?:go|jump)\s*to\s*marker\s+["']?(.+?)["']?\s*$/i);
       if (markerMatch) return { name: markerMatch[1].trim() };
       return {};
@@ -1586,6 +1652,8 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'mute_track': {
+      const partOnly = await onlyOnePart(bridge, message, 'mute', baseContext);
+      if (partOnly) return partOnly;
       const selected = await targetTrack(bridge, message, { names: withoutSwitchWords(message, 'mute') });
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
@@ -1613,6 +1681,8 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'solo_track': {
+      const partOnly = await onlyOnePart(bridge, message, 'solo', baseContext);
+      if (partOnly) return partOnly;
       const selected = await targetTrack(bridge, message, { names: withoutSwitchWords(message, 'solo') });
       if (selected.ambiguous || selected.unknown || selected.noNumber || selected.multi || selected.conflict || selected.sendAsk) return buildResponse(whichTrackReply(selected), [], 'advice', baseContext);
       if (!selected.ok || !selected.data) {
@@ -1730,6 +1800,8 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'transport_play': {
+      const from = transportPlace(message);
+      if (from) return startAt(from, 'play', baseContext);
       return buildResponse(
         "I'll start playback.",
         [{
@@ -1772,6 +1844,8 @@ async function handleDirectAction(bridge, matched, message) {
     }
 
     case 'transport_record': {
+      const from = transportPlace(message);
+      if (from) return startAt(from, 'record', baseContext);
       return buildResponse(
         "I'll start recording. Make sure your tracks are armed!",
         [{
@@ -1865,12 +1939,16 @@ async function handleDirectAction(bridge, matched, message) {
       }
       const trackName = selected.data.name || 'Track ' + selected.data.index;
       const currentVol = selected.data.volume !== undefined ? selected.data.volume : 1.0;
+      // Already at or over the most a message can set: "up" must not turn it down to that.
+      if (currentVol >= 2 && args.volume === undefined && (args.volumeDelta > 0 || args.volumeDeltaDb > 0)) {
+        return buildResponse(`"${trackName}" is already at ${Math.round(currentVol * 100)}%. I don't raise a track above 200% (+6 dB), so nothing was changed; use its fader in REAPER.`, [], 'advice', baseContext);
+      }
       let targetVolume = args.volume;
       if (targetVolume === undefined && args.volumeDeltaDb !== undefined) {
-        targetVolume = Math.max(0, Math.min(2.0, currentVol * Math.pow(10, args.volumeDeltaDb / 20)));
+        targetVolume = Math.max(0, Math.min(Math.max(2.0, currentVol), currentVol * Math.pow(10, args.volumeDeltaDb / 20)));
       }
       if (targetVolume === undefined && args.volumeDelta !== undefined) {
-        targetVolume = Math.max(0, Math.min(2.0, currentVol + args.volumeDelta));
+        targetVolume = Math.max(0, Math.min(Math.max(2.0, currentVol), currentVol + args.volumeDelta));
       }
       if (targetVolume === undefined && args.askUnit !== undefined) {
         return buildResponse(`Did you mean ${args.askUnit}% or ${args.askUnit} dB? Say "${args.askUnit} percent" or "${args.askUnit} dB".`, [], 'advice', baseContext);
@@ -2497,6 +2575,13 @@ async function processClassified(bridge, message, options = {}) {
         }
       }
       const args = extractArgs(message, matched.intent);
+      // "Mark verse 2": which verse, but not where. Ask, instead of offering a whole layout.
+      const numbered = matched.intent === 'mark_song_structure' && !args.sections
+        && String(message).match(new RegExp(`\\b(${SECTION})\\s*(${NUMBER})\\b`, 'i'));
+      if (numbered) {
+        const name = sectionName(numbered[1], numbered[2]);
+        return buildResponse(`Which bar does ${name} start at? Say it like "mark ${name} at bar 41".`, [], 'advice', { route: 'rule_based', intent: matched.intent });
+      }
       // A punch loop needs a start and an end bar. Without them, ask: never show
       // a plan for "bars undefined-undefined". (A plain punch-in has its own default.)
       if (matched.intent === 'quick_punch_loop' && !(Number.isFinite(args.startBar) && Number.isFinite(args.endBar))) {
