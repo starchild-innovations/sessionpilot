@@ -6,6 +6,29 @@ window.SessionPilot.ActionLog = (() => {
 
   let refreshInterval = null;
 
+  // Entries come from two places: this page writes { status, type, label }, and the
+  // server's log has { kind, ok, type: the action's name, label } for something done
+  // and { kind, source, actions } for something only proposed.
+  function describeEntry(entry) {
+    const proposal = entry.kind === 'proposal' || entry.type === 'proposal';
+    const failed = entry.status ? entry.status !== 'success' : entry.ok === false;
+    const label = entry.label || entry.source || entry.type;
+    return {
+      type: proposal ? 'proposal' : 'execution',
+      icon: proposal && !entry.status ? '\u2022' : failed ? '\u2717' : '\u2713',
+      statusClass: proposal && !entry.status ? '' : failed ? 'failure' : 'success',
+      label: plainName(label) || 'Action'
+    };
+  }
+
+  // "muteTrack" -> "Mute track"; a label already in words is left as it is.
+  function plainName(name) {
+    const text = String(name || '');
+    if (!/^[a-z][A-Za-z0-9_]*$/.test(text)) return text;
+    const words = text.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_m, a, b) => `${a} ${b.toLowerCase()}`);
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+
   function render(log) {
     const container = document.getElementById('action-log-panel');
     if (!container) return;
@@ -34,18 +57,16 @@ window.SessionPilot.ActionLog = (() => {
       ${undoRedoBar}
       <div class="action-log-list">
         ${entries.slice(0, 50).map(entry => {
-          const statusIcon = entry.status === 'success' ? '\u2713' : '\u2717';
-          const statusClass = entry.status === 'success' ? 'success' : 'failure';
-          const typeClass = entry.type === 'execution' ? 'execution' : 'proposal';
+          const shown = describeEntry(entry);
           const timeAgo = formatTimeAgo(entry.timestamp);
 
           return `
             <div class="action-log-entry">
-              <div class="action-log-status ${statusClass}">${statusIcon}</div>
+              <div class="action-log-status ${shown.statusClass}">${shown.icon}</div>
               <div class="action-log-body">
-                <div class="action-log-label">${escapeHtml(entry.label || 'Action')}</div>
+                <div class="action-log-label">${escapeHtml(shown.label)}</div>
               </div>
-              <span class="action-log-type-badge ${typeClass}">${entry.type || 'exec'}</span>
+              <span class="action-log-type-badge ${shown.type}">${shown.type}</span>
               <span class="action-log-time">${timeAgo}</span>
             </div>
           `;

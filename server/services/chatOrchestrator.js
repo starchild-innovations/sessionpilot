@@ -358,13 +358,16 @@ module.exports = {
     // ── Session Intake Intercept ──────────────────────────────────────────────
     // On the first message of a new session, greet the user and ask 2 quick
     // onboarding questions (goal + genre). If the user's first message is already
-    // a clear command, skip intake silently and mark it complete.
+    // a clear command, a question or a request, skip intake silently and mark it
+    // complete, so that what they asked is answered.
     const currentIntake = memorySnapshot.intake;
     if (!intakeService.isComplete(currentIntake)) {
       // A bare "hello" as the first message is not a command: it starts the two
       // questions instead of skipping them.
       const openingGreeting = aiOrchestrator.isBareGreeting(message) && !(currentIntake && currentIntake.started);
-      const isCommand = Boolean(matchedIntent && !openingGreeting);
+      // Without its "?": "maybe hip-hop?" is an answer, "how do I ..." is a question.
+      const asks = aiOrchestrator.isQuestion(String(message || '').replace(/[?\s]+$/, ''));
+      const isCommand = !openingGreeting && Boolean(matchedIntent || intakeService.wantsAnAnswer(message, asks));
       const intakeResult = intakeService.handleIntakeMessage(message, currentIntake, isCommand, { greeting: openingGreeting });
       sessionMemory.updateIntake(sessionId, intakeResult.newIntakeState);
 

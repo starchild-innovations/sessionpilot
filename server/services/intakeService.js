@@ -20,6 +20,17 @@ function isSkipCommand(text) {
   return SKIP_RE.test(String(text || '').trim());
 }
 
+// A message that wants an answer or some work done, and so is not the answer to
+// "What are we working on?" or "What's the genre?". Deliberately narrow: "a new
+// song", "make a beat" and "maybe hip-hop?" are still taken as answers.
+const REQUEST_RE = /^(?:please\s+)?(?:(?:can|could|would|will) you\b|help\b|fix\b|explain\b|tell me\b|show me\b|give me\b|make (?:the|my|it|this|that|these|those|everything)\b)/i;
+const PROBLEM_RE = /\b(?:is|are|sounds?|feels?)\s+(?:(?:a bit|a little|kind of|really|very|so)\s+)?(?:too|not|muddy|harsh|thin|boomy|boxy|dull|quiet|loud|distorted|clipping|off)\b/i;
+
+function wantsAnAnswer(message, isQuestion) {
+  const text = String(message || '').trim();
+  return Boolean(isQuestion) || REQUEST_RE.test(text) || PROBLEM_RE.test(text);
+}
+
 function getNextQuestion(answers) {
   return INTAKE_QUESTIONS.find(q => !(q.id in answers)) || null;
 }
@@ -123,4 +134,4 @@ function isComplete(intake) {
   return Boolean(intake && intake.complete);
 }
 
-module.exports = { handleIntakeMessage, isComplete };
+module.exports = { handleIntakeMessage, isComplete, wantsAnAnswer };

@@ -129,3 +129,44 @@ test('the REAPER script takes the project file from EnumProjects and keeps the n
   assert.doesNotMatch(body, /local _, projName = reaper\.GetProjectName/);
   assert.match(body, /local nameA, nameB = reaper\.GetProjectName\(proj, ""\)/);
 });
+
+test('a question or a request as the first message is not taken as the goal', async () => {
+  const asks = ['why does my vocal sound muddy?', 'how do I get a punchier drum sound?', 'make the vocals sit better in the mix',
+    'the lead vocal sounds harsh', 'can you help me with my drums'];
+  for (const [i, message] of asks.entries()) {
+    const [first] = await talk(`intake-asks-${i}`, [message]);
+    assert.doesNotMatch(first.message, /genre or vibe/, message);
+    assert.strictEqual(sessionMemory.getSnapshot(`intake-asks-${i}`).intake.complete, true, message);
+  }
+});
+
+test('a question asked instead of the genre is not stored as the genre', async () => {
+  const [, second] = await talk('intake-mid', ['a new song', 'how do I get a punchier drum sound?']);
+  assert.doesNotMatch(second.message, /session, noted/);
+  const { intake } = sessionMemory.getSnapshot('intake-mid');
+  assert.deepStrictEqual([intake.complete, intake.answers.genre], [true, undefined]);
+});
+
+test('ordinary answers to the two questions are still taken as answers', async () => {
+  const answers = ['a new song', 'make a beat', 'overdubs', 'vocals for the second verse', 'I want to finish a hook', 'mixing an EP'];
+  for (const [i, message] of answers.entries()) {
+    const [first, second] = await talk(`intake-answers-${i}`, [message, 'maybe hip-hop?']);
+    assert.match(first.message, /genre or vibe/, message);
+    assert.match(second.message, /maybe hip-hop session, noted/, message);
+  }
+});
+
+test('in AI Engineer mode a first question reaches Claude', async () => {
+  await userProfile.updateField('assistantMode', 'ai');
+  try {
+    const asked = [];
+    const reply = await orchestrator.processMessage(new MockBridge(), 'why does my vocal sound muddy?', {
+      sessionId: 'intake-ai',
+      __agentOverride: async ({ message }) => { asked.push(message); return { message: 'Cut some 300 Hz.', proposedActions: [], requiresConfirmation: false }; }
+    });
+    assert.deepStrictEqual(asked, ['why does my vocal sound muddy?']);
+    assert.match(reply.message, /300 Hz/);
+  } finally {
+    await userProfile.updateField('assistantMode', 'default');
+  }
+});

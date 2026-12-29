@@ -190,7 +190,13 @@ module.exports = {
     if (result.executedActions) {
       const total = result.executedActions.length;
       result.executedActions.forEach((a, i) => {
-        actionLog.logExecution(a);
+        // A step that failed carries the reason in its note.
+        actionLog.logExecution({
+          ...a,
+          type: a.type || a.action,
+          label: a.label || a.action,
+          ok: a.ok !== false && !/^(Failed|Not confirmed)\b/.test(a.note || '')
+        });
         if (options.onProgress) {
           options.onProgress({
             workflow: workflowName,

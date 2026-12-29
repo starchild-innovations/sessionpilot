@@ -95,6 +95,18 @@ To use AI Engineer mode, put your key after `ANTHROPIC_API_KEY=` in `.env` and r
 
 If another program already uses port 3000, SessionPilot says so and stops. Set another port in `.env` (for example `PORT=3001`) and open that address instead.
 
+### Updating
+
+Stop SessionPilot, then in its folder run:
+
+```
+git pull
+npm install
+npm start
+```
+
+Your preferences and templates are kept. Reload the page in your browser. If the release notes say the REAPER script changed, also stop the running script in REAPER and load it again (see [Connecting to REAPER](#connecting-to-reaper)).
+
 Run the test suite (no extra dependencies — uses Node's built-in test runner):
 
 ```
@@ -330,7 +342,7 @@ At the start of each new session, SessionPilot asks two quick questions to brief
 1. **What are we working on today?** — goal (new song, overdubs, a hook, etc.)
 2. **What's the genre or vibe?**
 
-Say `skip` to bypass any question. If your first message is already a command (e.g. "arm the vocal track"), intake is skipped automatically and you go straight to work.
+Say `skip` to bypass any question. If your first message is already a command (e.g. "arm the vocal track"), a question ("why does my vocal sound muddy?") or a request ("make the vocals sit better in the mix"), intake is skipped automatically and you go straight to work.
 
 The answers are kept for this chat only. They are not sent to Claude and do not change the suggestions yet. To have your genre taken into account, save it as a preference: "my genre is hip-hop".
 
