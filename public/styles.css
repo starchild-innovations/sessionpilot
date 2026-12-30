@@ -823,6 +823,15 @@ body {
   line-height: 1.4;
 }
 
+.action-plan-step-label {
+  font-weight: 600;
+}
+
+.action-plan-step-desc {
+  display: block;
+  color: var(--text-secondary);
+}
+
 /* ----- Right Panel ----- */
 #right-panel {
   display: flex;

@@ -140,6 +140,14 @@ test('a question or a request as the first message is not taken as the goal', as
   }
 });
 
+test('a punch or loop on a named section as the first message is not taken as the goal', async () => {
+  for (const [i, message] of ['punch the chorus', 'loop verse 2', 'punch the pre-chorus', "let's punch the hook", 'redo the chorus'].entries()) {
+    const [first] = await talk(`intake-punch-${i}`, [message]);
+    assert.match(first.message, /^(?:I can set up a punch-in for "Chorus"|I couldn't match "(?:verse 2|pre chorus)")/, message);
+    assert.strictEqual(sessionMemory.getSnapshot(`intake-punch-${i}`).intake.complete, true, message);
+  }
+});
+
 test('a question asked instead of the genre is not stored as the genre', async () => {
   const [, second] = await talk('intake-mid', ['a new song', 'how do I get a punchier drum sound?']);
   assert.doesNotMatch(second.message, /session, noted/);
@@ -148,7 +156,8 @@ test('a question asked instead of the genre is not stored as the genre', async (
 });
 
 test('ordinary answers to the two questions are still taken as answers', async () => {
-  const answers = ['a new song', 'make a beat', 'overdubs', 'vocals for the second verse', 'I want to finish a hook', 'mixing an EP'];
+  const answers = ['a new song', 'make a beat', 'overdubs', 'vocals for the second verse', 'I want to finish a hook', 'mixing an EP',
+    'a punchy chorus', 'loops for the verse', 'a drum loop for the verse', 'the chorus'];
   for (const [i, message] of answers.entries()) {
     const [first, second] = await talk(`intake-answers-${i}`, [message, 'maybe hip-hop?']);
     assert.match(first.message, /genre or vibe/, message);

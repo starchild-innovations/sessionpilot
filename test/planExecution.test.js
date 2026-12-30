@@ -69,6 +69,17 @@ async function confirmPlan(pending) {
   await button.handlers.click();
 }
 
+test('steps that have not run show no tick or cross', () => {
+  const step = (label) => ({ type: 'muteTrack', label, description: 'About it.', args: {} });
+  for (const actions of [[step('One')], [step('One'), step('Two')], [{ ...step('One'), riskLevel: 'high' }]]) {
+    window.SessionPilot.State.set('pendingActions', { actions, requiresConfirmation: true, context: {} });
+    const html = document.getElementById('action-cards-area').innerHTML;
+    assert.match(html, /One/);
+    assert.doesNotMatch(html, /[\u2713\u2717]/);
+  }
+  window.SessionPilot.State.set('pendingActions', []);
+});
+
 // What the server returns for "rough mix": six preview steps and the workflow's name.
 const roughMixPending = () => ({
   actions: [

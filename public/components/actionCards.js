@@ -23,10 +23,11 @@ window.SessionPilot.ActionCards = (() => {
       return;
     }
 
+    // Nothing here has run yet, so no tick or cross: those are for the action log.
     const riskIcons = {
-      low: '\u2713',
+      low: '\u2022',
       medium: '\u26A0',
-      high: '\u2717'
+      high: '\u26A0'
     };
 
     container.innerHTML = `
@@ -37,7 +38,7 @@ window.SessionPilot.ActionCards = (() => {
             const risk = action.riskLevel || 'low';
             return `
               <div class="action-card" data-index="${i}">
-                <div class="action-card-icon">${riskIcons[risk] || '\u2713'}</div>
+                <div class="action-card-icon" aria-hidden="true">${riskIcons[risk] || '\u2022'}</div>
                 <div class="action-card-body">
                   <div class="action-card-label">${escapeHtml(action.label || action.action || action.type || 'Action')}</div>
                   <div class="action-card-desc">${escapeHtml(action.description || '')}</div>
@@ -111,12 +112,6 @@ window.SessionPilot.ActionCards = (() => {
   function renderPlan(pending, container) {
     const { actions } = pending;
 
-    const riskIcons = {
-      low: '✓',
-      medium: '⚠',
-      high: '✗'
-    };
-
     container.innerHTML = `
       <div class="action-cards-container action-plan-container">
         <div class="panel-header">PROPOSED PLAN (${actions.length} STEPS)</div>
@@ -125,10 +120,9 @@ window.SessionPilot.ActionCards = (() => {
             const risk = action.riskLevel || 'low';
             return `
               <li class="action-plan-step">
-                <span class="action-plan-step-icon">${riskIcons[risk] || '✓'}</span>
                 <span class="action-plan-step-label">${escapeHtml(action.label || action.type || action.action || 'Action')}</span>
-                ${action.description ? `<span class="action-plan-step-desc">${escapeHtml(action.description)}</span>` : ''}
                 <span class="risk-badge risk-${risk}">${risk}</span>
+                ${action.description ? `<span class="action-plan-step-desc">${escapeHtml(action.description)}</span>` : ''}
               </li>
             `;
           }).join('')}

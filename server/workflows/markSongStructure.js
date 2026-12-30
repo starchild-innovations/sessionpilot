@@ -62,7 +62,7 @@ module.exports = {
 
   async preview(bridge, args = {}) {
     const sections = args.sections || DEFAULT_SECTIONS;
-    // No sections named: the usual layout is a guess, so it waits for a yes, also when spoken.
+    // No sections with their bars: the usual layout is a guess, so it waits for a yes, also when spoken.
     const guessed = !args.sections;
 
     const proposedActions = [];
@@ -97,7 +97,7 @@ module.exports = {
 
     return {
       workflow: 'markSongStructure',
-      summary: guessed ? `You named no sections, so this is a common song layout. ${previewSummary(sections)}` : previewSummary(sections),
+      summary: guessed ? `You gave no bar numbers, so this is a common song layout. ${previewSummary(sections)}` : previewSummary(sections),
       requiresConfirmation: guessed,
       proposedActions,
       checklist: sections.map(s => `Mark "${s.name}" at bar ${s.startBar}`),

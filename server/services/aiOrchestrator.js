@@ -21,6 +21,10 @@ const FX_COMMAND_RE = new RegExp(
   + `|take\\s+(?:the|my|all|that|this)\\b.*\\b${FX_THING}\\b.*\\boff\\b)`, 'i');
 const FX_LIST_QUESTION_RE = /\b(?:what|which)\s+(?:plug-?ins?|fx|effects?)\s+(?:are|is|do|does|has|have)\b/i;
 
+// "Redo the chorus" asks to record it again, not to redo the last undone change. "Solo" and
+// "break" are left out: "redo the solo" can mean the solo that was just undone.
+const REDO_SECTION_RE = new RegExp(`\\bredo\\s+(?:(?:the|my|our|that|this)\\s+)?(?:(?:${ORDINAL}|last|final)\\s+)?(?:${SECTION.replace('|break|solo', '')})(?![a-z])(?!.*\\b(?:markers?|regions?|changes?|edits?|undone|undid)\\b)`, 'i');
+
 // Intent patterns - array of { patterns: RegExp[], intent, workflow?, actionType }
 const INTENT_PATTERNS = [
   // Plugin commands first: "remove the reverb from the cue mix" is about a plugin.
@@ -235,7 +239,11 @@ const INTENT_PATTERNS = [
 
   // Undo / redo
   { patterns: [/\bundo\b/i, /take\s*(that|it)\s*back/i, /reverse\s*(that|last)/i], intent: 'undo', actionType: 'safe_action' },
-  { patterns: [/\bredo\b/i, /redo\s*(that|last)/i], intent: 'redo', actionType: 'safe_action' },
+  {
+    patterns: [/\bredo\b/i, /redo\s*(that|last)/i],
+    intent: 'redo', actionType: 'safe_action',
+    skipIf: (message) => REDO_SECTION_RE.test(message)
+  },
 
   // MIDI / instrument track creation (must be before generic create_track)
   {
@@ -2575,12 +2583,19 @@ async function processClassified(bridge, message, options = {}) {
         }
       }
       const args = extractArgs(message, matched.intent);
-      // "Mark verse 2": which verse, but not where. Ask, instead of offering a whole layout.
-      const numbered = matched.intent === 'mark_song_structure' && !args.sections
-        && String(message).match(new RegExp(`\\b(${SECTION})\\s*(${NUMBER})\\b`, 'i'));
-      if (numbered) {
-        const name = sectionName(numbered[1], numbered[2]);
-        return buildResponse(`Which bar does ${name} start at? Say it like "mark ${name} at bar 41".`, [], 'advice', { route: 'rule_based', intent: matched.intent });
+      // "Mark verse 2", "mark the chorus": which section, but not where. Ask, instead of
+      // offering a whole layout. "Mark a verse chorus structure" does ask for a layout.
+      const unplaced = matched.intent === 'mark_song_structure' && !args.sections
+        && /^\s*(?:please\s+)?mark\b/i.test(message) && !/\b(?:structure|layout|map)\b/i.test(message)
+        ? [...String(message).matchAll(new RegExp(`\\b(?:(${ORDINAL})\\s+)?(${SECTION})${AFTER_NAME}(?![a-z])`, 'gi'))]
+          .map(([, ordinal, section, number]) => sectionName(section, number || ordinal))
+        : [];
+      if (unplaced.length) {
+        const [name, next] = unplaced;
+        const ask = next
+          ? `Which bars do they start at? Say it like "mark ${name} at bar 9 and ${next} at bar 25".`
+          : `Which bar does ${/\d$/.test(name) ? name : `the ${name}`} start at? Say it like "mark ${name} at bar 41", or "drop a marker called ${name}" to put one at the cursor.`;
+        return buildResponse(ask, [], 'advice', { route: 'rule_based', intent: matched.intent });
       }
       // A punch loop needs a start and an end bar. Without them, ask: never show
       // a plan for "bars undefined-undefined". (A plain punch-in has its own default.)

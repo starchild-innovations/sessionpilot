@@ -739,7 +739,7 @@ test('a song layout nobody described waits for a yes, also when spoken', async (
   const count = async () => (await bridge.getMarkersAndRegions()).data.markers.length;
   const before = await count();
   await say('mark the song structure');
-  assert.match(replies().at(-1), /^You named no sections, so this is a common song layout\./);
+  assert.match(replies().at(-1), /^You gave no bar numbers, so this is a common song layout\./);
   assert.strictEqual(await count(), before);
   assert.strictEqual(store.pendingActions.requiresConfirmation, true);
   await say('cancel');
@@ -772,7 +772,23 @@ test('"mark verse 1 at bar 9" marks bar 9, typed and spoken, and keeps the secti
   assert.strictEqual(read('mark verse 9, chorus 25, bridge 33'), 'verse@9,chorus@25,bridge@33');
   assert.strictEqual(read('mark verse 1, chorus 1, verse 2, chorus 2'), '');
   await type('mark verse 2');
-  assert.strictEqual(replies().at(-1), 'Which bar does verse 2 start at? Say it like "mark verse 2 at bar 41".');
+  assert.strictEqual(replies().at(-1), 'Which bar does verse 2 start at? Say it like "mark verse 2 at bar 41", or "drop a marker called verse 2" to put one at the cursor.');
+  await type('mark the chorus');
+  assert.match(replies().at(-1), /^Which bar does the chorus start at\? .*"mark chorus at bar 41"/);
+  await type('mark the verse and the chorus');
+  assert.strictEqual(replies().at(-1), 'Which bars do they start at? Say it like "mark verse at bar 9 and chorus at bar 25".');
+});
+
+test('"redo the chorus" sets up a punch-in there and does not redo the last undone change', async () => {
+  songMap(['Verse 1', 9], ['Chorus', 25], ['Verse 2', 41], ['Outro', 57]);
+  const { classifyIntent } = require('../server/services/aiOrchestrator');
+  const intentOf = (text) => (classifyIntent(text) || {}).intent;
+  for (const text of ['redo the chorus', 'redo verse 2', 'redo the last chorus', 'redo the chorus vocals']) assert.notStrictEqual(intentOf(text), 'redo', text);
+  for (const text of ['redo', 'redo that', 'redo the last change', 'redo the chorus marker', 'redo the solo', 'redo it twice']) assert.strictEqual(intentOf(text), 'redo', text);
+  await say('redo the chorus');
+  assert.deepStrictEqual([executed.at(-1).workflow, executed.at(-1).args], ['preparePunchIn', { startBar: 25, endBar: 41 }]);
+  await say('redo verse 2');
+  assert.deepStrictEqual([executed.at(-1).workflow, executed.at(-1).args], ['preparePunchIn', { startBar: 41, endBar: 57 }]);
 });
 
 test('a punch on a numbered section uses that section, and a second punch keeps its length', async () => {

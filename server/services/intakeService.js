@@ -3,6 +3,8 @@
 // Keeps the answers in sessionMemory for this chat. They are not sent to Claude and
 // do not change the suggestions; README.md says so.
 
+const { SECTION, ORDINAL } = require('./sectionWords');
+
 const INTAKE_QUESTIONS = [
   {
     id: 'goal',
@@ -26,9 +28,13 @@ function isSkipCommand(text) {
 const REQUEST_RE = /^(?:please\s+)?(?:(?:can|could|would|will) you\b|help\b|fix\b|explain\b|tell me\b|show me\b|give me\b|make (?:the|my|it|this|that|these|those|everything)\b)/i;
 const PROBLEM_RE = /\b(?:is|are|sounds?|feels?)\s+(?:(?:a bit|a little|kind of|really|very|so)\s+)?(?:too|not|muddy|harsh|thin|boomy|boxy|dull|quiet|loud|distorted|clipping|off)\b/i;
 
+// "Punch the chorus", "loop verse 2": a command that opens the message. "Loops for the
+// verse" and "a punchy chorus" are answers.
+const SECTION_PUNCH_RE = new RegExp(`^(?:please\\s+|let'?s\\s+)?(?:punch|loop|redo|re-?record)\\s+(?:(?:the|my|our|that|this)\\s+)?(?:(?:${ORDINAL}|last|final)\\s+)?(?:${SECTION})(?![a-z])`, 'i');
+
 function wantsAnAnswer(message, isQuestion) {
   const text = String(message || '').trim();
-  return Boolean(isQuestion) || REQUEST_RE.test(text) || PROBLEM_RE.test(text);
+  return Boolean(isQuestion) || REQUEST_RE.test(text) || PROBLEM_RE.test(text) || SECTION_PUNCH_RE.test(text);
 }
 
 function getNextQuestion(answers) {
